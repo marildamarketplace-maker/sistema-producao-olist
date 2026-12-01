@@ -1,10 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calculateKitPrices, EMPTY_KIT_OPTIONS } from '../src/lib/kitPricing';
+import { calculateKitPrices, EMPTY_KIT_OPTIONS, parseKitQuantities } from '../src/lib/kitPricing';
 import { PricingCalculatorUtils } from '../src/lib/pricingCalculator';
 import { SalesChannelId } from '../src/lib/marketplaceFees';
 
 const input = { pricePerMeter: 10, metersUsed: 1, extraCosts: 3, taxesPercentage: 4, laborPercentage: 15, profitPercentage: 15 };
+
+test('quantidades personalizadas aceitam lista, espaços e removem duplicatas', () => {
+  assert.deepEqual(parseKitQuantities(''), [2, 3, 5]);
+  assert.deepEqual(parseKitQuantities('  '), [2, 3, 5]);
+  assert.deepEqual(parseKitQuantities('6, 2,4,6'), [2, 4, 6]);
+  assert.deepEqual(parseKitQuantities('10'), [10]);
+  for (const value of ['1,4', '2,', ',4', '2,,4', '2.5', '-2', 'abc', 'Infinity', '2e3', '9007199254740992']) {
+    assert.equal(parseKitQuantities(value), null, value);
+  }
+});
+
+test('lista 2,4,6 calcula cada quantidade em todos os canais', () => {
+  const quantities = parseKitQuantities('2,4,6');
+  assert.ok(quantities);
+  for (const channel of ['shopee', 'mercadoLivre', 'tiktokShop', 'dominioProprio'] as SalesChannelId[]) {
+    const kits = calculateKitPrices(input, channel, EMPTY_KIT_OPTIONS, quantities);
+    assert.deepEqual(kits.map(kit => kit.quantity), [2, 4, 6]);
+    for (const kit of kits) assert.equal(kit.materialCost, 10 * kit.quantity);
+  }
+});
 
 for (const channel of ['shopee', 'mercadoLivre', 'tiktokShop', 'dominioProprio'] as SalesChannelId[]) {
   test(`${channel}: kits preservam margem após todos os custos e cobram extras uma vez`, () => {

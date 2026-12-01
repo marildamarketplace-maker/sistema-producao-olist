@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { calculateFabricConsumption } from "@/lib/fabricConsumption";
 import { calculateAdvertisingScenarios } from "@/lib/advertisingReturn";
-import { calculateKitPrices, EMPTY_KIT_OPTIONS, KitOptions } from "@/lib/kitPricing";
+import { calculateKitPrices, EMPTY_KIT_OPTIONS, KitOptions, parseKitQuantities } from "@/lib/kitPricing";
 import { SalesChannelId } from "@/lib/marketplaceFees";
 import { DEFAULT_PERCENTAGES } from "@/lib/marketplaceFees";
 import { MarketplacePricing, PricingCalculatorUtils, PricingInput } from "@/lib/pricingCalculator";
@@ -71,7 +71,9 @@ function KitSimulation({ input, channelId, options, quantity }: { input: Pricing
   const simulation = useMemo(() => {
     try {
       const values = Object.fromEntries(Object.entries(options).map(([key, value]) => [key, parseDecimal(value)])) as KitOptions;
-      return calculateKitPrices(input, channelId, ownDomain ? EMPTY_KIT_OPTIONS : values, quantity === "" ? [2, 3, 5] : [2, 3, 5, Number(quantity)]);
+      const quantities = parseKitQuantities(quantity);
+      if (!quantities) return null;
+      return calculateKitPrices(input, channelId, ownDomain ? EMPTY_KIT_OPTIONS : values, quantities);
     } catch {
       return null;
     }
@@ -202,7 +204,7 @@ function FabricConsumption({ onApply }: { onApply: (meters: string) => void }) {
 export function PricingCalculator() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [kitQuantity, setKitQuantity] = useState("");
-  const invalidKitQuantity = kitQuantity !== "" && (!Number.isSafeInteger(Number(kitQuantity)) || Number(kitQuantity) < 2);
+  const invalidKitQuantity = parseKitQuantities(kitQuantity) === null;
   const [kitForms, setKitForms] = useState<Record<SalesChannelId, KitFormState>>({
     shopee: { ...INITIAL_KIT_FORM }, mercadoLivre: { ...INITIAL_KIT_FORM },
     tiktokShop: { ...INITIAL_KIT_FORM }, dominioProprio: { ...INITIAL_KIT_FORM },
@@ -253,13 +255,13 @@ export function PricingCalculator() {
       <FabricConsumption onApply={meters => updateField("metersUsed", meters)} />
 
       <label className="mt-5 block text-sm font-medium text-slate-700">
-        Quantidade personalizada de unidades por kit
-        <input className="input mt-1.5 min-h-11" type="number" inputMode="numeric" min={2} step={1}
+        Quantidades personalizadas de unidades por kit
+        <input className="input mt-1.5 min-h-11" type="text" inputMode="text"
           value={kitQuantity} onChange={event => setKitQuantity(event.target.value)}
-          placeholder="Ex.: 4, 6 ou 10" aria-invalid={invalidKitQuantity} aria-describedby="kit-quantity-help" />
+          placeholder="Ex.: 2,4,6" aria-invalid={invalidKitQuantity} aria-describedby={invalidKitQuantity ? "kit-quantity-help kit-quantity-error" : "kit-quantity-help"} />
       </label>
-      <p id="kit-quantity-help" className="mt-2 text-xs text-slate-600">A quantidade informada aparece junto dos kits de 2, 3 e 5 em todos os canais. Deixe vazio para ver somente os exemplos.</p>
-      {invalidKitQuantity && <p role="alert" className="mt-2 text-sm text-red-700">Informe um número inteiro de pelo menos 2 unidades.</p>}
+      <p id="kit-quantity-help" className="mt-2 text-xs text-slate-600">Separe as quantidades por vírgula, por exemplo: 2,4,6. Somente as quantidades informadas aparecem em todos os canais, sem repetições. Deixe vazio para ver os exemplos de 2, 3 e 5.</p>
+      {invalidKitQuantity && <p id="kit-quantity-error" role="alert" className="mt-2 text-sm text-red-700">Informe números inteiros de pelo menos 2 unidades, separados por vírgula (ex.: 2,4,6).</p>}
 
       <details className="mt-5 border-t border-slate-200 pt-4">
         <summary className="cursor-pointer select-none text-sm font-medium text-slate-700">Percentuais do cálculo</summary>

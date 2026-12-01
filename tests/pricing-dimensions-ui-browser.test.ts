@@ -2,6 +2,30 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { abrirChromeLocal, ate, chrome } from "./helpers/chrome-local";
 
+test("lista de kits simula todos os canais em desktop e mobile", { skip: !chrome }, async t => {
+  const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/pricing-calculator-browser.tsx");
+  for (const width of [390, 1440]) for (const tema of ["light", "dark"]) {
+    await cdp.pedir("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    await cdp.pedir("Page.navigate", { url: `${url}?tema=${tema}` });
+    await ate(() => cdp.avaliar<boolean>('Boolean(document.querySelector("#kit-quantity-help"))'), "Campo de kits ausente");
+    const preencher = async (value: string) => cdp.avaliar(`(() => {
+      const field = document.querySelector('[aria-describedby*="kit-quantity-help"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await preencher("2, 4,6,4");
+    await ate(() => cdp.avaliar<boolean>('[...document.querySelectorAll("article")].every(card => [...card.querySelectorAll("summary")].some(s => s.textContent.includes("Kit de 6 —")))'), "Simulação da lista ausente");
+    assert.deepEqual(await cdp.avaliar('[...document.querySelectorAll("article")].map(card => card.querySelectorAll("details details").length)'), [3, 3, 3, 3]);
+    await cdp.avaliar('[...document.querySelectorAll("summary")].filter(s => s.textContent.includes("Preço recomendado para kits")).forEach(s => s.click())');
+    assert.equal(await cdp.avaliar('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await cdp.avaliar('[...document.querySelectorAll("article summary")].some(s => /Kit de (3|5) —/.test(s.textContent))'), false);
+    await preencher("2,1");
+    await ate(() => cdp.avaliar<boolean>('Boolean(document.querySelector("#kit-quantity-error"))'), "Erro de quantidade ausente");
+    await preencher("");
+    await ate(() => cdp.avaliar<boolean>('!document.querySelector("#kit-quantity-error") && document.querySelector("article").querySelectorAll("details details").length === 3'), "Exemplos não restaurados");
+  }
+});
+
 test("medidas preenchem metragem e atualizam custos em desktop e mobile", { skip: !chrome }, async t => {
   const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/pricing-calculator-browser.tsx");
   for (const width of [390, 1440]) for (const tema of ["light", "dark"]) {

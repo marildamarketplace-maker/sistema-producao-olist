@@ -18,6 +18,15 @@ export const KIT_PROFIT_REDUCTIONS = [2, 3, 5].map(quantity => ({
   profitReductionPercentage: PROFIT_REDUCTION_PER_ITEM * quantity,
 }));
 
+export function parseKitQuantities(value: string): number[] | null {
+  if (value.trim() === '') return [2, 3, 5];
+  const parts = value.split(',').map(part => part.trim());
+  if (parts.some(part => !/^\d+$/.test(part))) return null;
+  const quantities = parts.map(Number);
+  if (quantities.some(quantity => !Number.isSafeInteger(quantity) || quantity < 2)) return null;
+  return [...new Set(quantities)].sort((a, b) => a - b);
+}
+
 export function calculateKitPrices(input: PricingInput, channelId: SalesChannelId, options: KitOptions, quantities: readonly number[] = KIT_PROFIT_REDUCTIONS.map(kit => kit.quantity)) {
   if (quantities.some(quantity => !Number.isSafeInteger(quantity) || quantity < 2)) {
     throw new Error("Informe uma quantidade inteira de pelo menos 2 unidades por kit.");
