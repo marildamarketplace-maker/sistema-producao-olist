@@ -8,6 +8,7 @@ import { KitOptions, KitPricing, parseKitQuantities } from "@/lib/kitPricing";
 import { SalesChannelId } from "@/lib/marketplaceFees";
 import { DEFAULT_PERCENTAGES } from "@/lib/marketplaceFees";
 import { PricingInput } from "@/lib/pricingCalculator";
+import { TIKTOK_SHIPPING_PERCENTAGE } from "@/lib/tiktokShippingFee";
 
 type FormState = {
   pricePerMeter: string;
@@ -61,7 +62,7 @@ const KIT_FIELDS: Array<{ key: keyof KitOptions; label: string; tiktokOnly?: boo
   { key: "shipping", label: "Frete pago por você por kit (R$)" },
   { key: "advertisingPercentage", label: "Reserva para anúncios (%)" },
   { key: "affiliatePercentage", label: "Comissão de afiliados (%)", tiktokOnly: true },
-  { key: "shippingPercentage", label: "Programa de envio (%)", tiktokOnly: true },
+  { key: "shippingPercentage", label: "Programa de envio (%, teto R$ 50)", tiktokOnly: true },
 ];
 const INITIAL_KIT_FORM: KitFormState = {
   shipping: "0", advertisingPercentage: "0", affiliatePercentage: "0", shippingPercentage: "0",
@@ -212,7 +213,7 @@ export function PricingCalculator() {
   const invalidKitQuantity = parseKitQuantities(kitQuantity) === null;
   const [kitForms, setKitForms] = useState<Record<SalesChannelId, KitFormState>>({
     shopee: { ...INITIAL_KIT_FORM }, mercadoLivre: { ...INITIAL_KIT_FORM },
-    tiktokShop: { ...INITIAL_KIT_FORM }, dominioProprio: { ...INITIAL_KIT_FORM },
+    tiktokShop: { ...INITIAL_KIT_FORM, shippingPercentage: String(TIKTOK_SHIPPING_PERCENTAGE) }, dominioProprio: { ...INITIAL_KIT_FORM },
   });
 
   const calculation = useMemo(() => {

@@ -1,6 +1,7 @@
 import { estimateMercadoLivreShipping } from "./mercadoLivreShipping";
 import { MARKETPLACE_FEES, OWN_DOMAIN_FEES, SalesChannelId } from './marketplaceFees';
 import { PricingCalculatorUtils, PricingInput } from './pricingCalculator';
+import { tiktokShippingFee, withTikTokShipping } from './tiktokShippingFee';
 
 export type KitOptions = {
   shipping: number;
@@ -51,10 +52,11 @@ export function calculateSalePrices(input: PricingInput, channelId: SalesChannel
   const affiliateRate = channelId === 'tiktokShop' ? options.affiliatePercentage / 100 : 0;
   const shippingRate = channelId === 'tiktokShop' ? options.shippingPercentage / 100 : 0;
   const shipping = ownDomain ? 0 : estimateShipping && channelId === 'mercadoLivre' ? estimateMercadoLivreShipping(input.metersUsed) : options.shipping;
-  const extraRate = advertisingRate + affiliateRate + shippingRate;
+  const extraRate = advertisingRate + affiliateRate;
+  const ranges = config.ranges.map(range => ({ ...range, percentage: range.percentage + extraRate }));
   const effectiveConfig = {
     ...config,
-    ranges: config.ranges.map(range => ({ ...range, percentage: range.percentage + extraRate })),
+    ranges: channelId === 'tiktokShop' ? withTikTokShipping(ranges, shippingRate) : ranges,
   };
   const [unit] = PricingCalculatorUtils.calculateChannelPrices({
     ...input, extraCosts: input.extraCosts + shipping,
@@ -71,14 +73,18 @@ export function calculateSalePrices(input: PricingInput, channelId: SalesChannel
     }, [effectiveConfig], targetProfitPerUnit * quantity);
     const advertising = result.recommendedPrice * advertisingRate;
     const affiliates = result.recommendedPrice * affiliateRate;
-    const shippingService = result.recommendedPrice * shippingRate;
+    const shippingService = channelId === 'tiktokShop' ? tiktokShippingFee(result.recommendedPrice, shippingRate) : 0;
+    const baseRange = config.ranges.find(range => result.recommendedPrice >= range.minPrice
+      && (range.maxPrice === null || result.recommendedPrice <= range.maxPrice));
+    if (!baseRange) throw new Error('Preço recomendado fora das faixas do canal.');
     return {
       ...result,
       quantity,
       profitReductionPercentage,
       targetProfitPerUnit,
       extraCosts: input.extraCosts,
-      percentageFee: result.percentageFee - extraRate * 100,
+      fixedFee: baseRange.fixedFee + result.recommendedPrice * (baseRange.proportionalFixedFee ?? 0),
+      percentageFee: baseRange.percentage * 100,
       marketplaceCost: result.marketplaceCost - advertising - affiliates - shippingService,
       shipping: kitShipping, advertising, affiliates, shippingService,
       unitPrice: result.recommendedPrice / quantity,

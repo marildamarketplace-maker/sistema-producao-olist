@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DEFAULT_PERCENTAGES, MARKETPLACE_FEES, type MarketplaceId } from '@/lib/marketplaceFees';
 import { EMPTY_KIT_OPTIONS } from '@/lib/kitPricing';
+import { TIKTOK_SHIPPING_PERCENTAGE } from '@/lib/tiktokShippingFee';
 
 const percentual = z.number().finite().min(0).max(99);
 const options = z.object({ shipping: z.number().finite().min(0).max(1_000_000), advertisingPercentage: percentual, affiliatePercentage: percentual, shippingPercentage: percentual });
@@ -34,7 +35,7 @@ export type ParametrosPrecos = z.infer<typeof parametrosSchema>;
 export type FiltrosPrecos = z.infer<typeof filtrosPrecosSchema>;
 export type EntradaPrecos = z.infer<typeof criarPrecosSchema>;
 export const parametrosIniciais: ParametrosPrecos = { taxesPercentage: DEFAULT_PERCENTAGES.taxes, laborPercentage: DEFAULT_PERCENTAGES.labor, profitPercentage: DEFAULT_PERCENTAGES.profit, extraCosts: 0,
-  channels: { shopee: {...EMPTY_KIT_OPTIONS}, mercadoLivre: {...EMPTY_KIT_OPTIONS}, tiktokShop: {...EMPTY_KIT_OPTIONS} } };
+  channels: { shopee: {...EMPTY_KIT_OPTIONS}, mercadoLivre: {...EMPTY_KIT_OPTIONS}, tiktokShop: {...EMPTY_KIT_OPTIONS, shippingPercentage: TIKTOK_SHIPPING_PERCENTAGE} } };
 export const ESTADOS_ATIVOS = ['PENDENTE','PROCESSANDO'] as const;
 export function jobAtivo(status: string) { return ESTADOS_ATIVOS.some(s => s === status); }
 export class ErroPrecos extends Error { constructor(message: string, public status = 400) { super(message); } }
