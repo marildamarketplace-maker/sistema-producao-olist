@@ -59,3 +59,21 @@ test('cron rejeita chamada sem credencial antes de carregar repositório',async(
  const r=await GET(new Request('http://localhost/api/cron/processar-precificacao'));
  assert.equal(r.status,401);
 });
+
+test('exportação calcula frete do Mercado Livre pela metragem total do SKU',()=>{
+ const p=structuredClone(parametrosIniciais);
+ p.extraCosts=3;
+ // Valor fixo antigo não deve somar nem substituir o frete automático.
+ p.channels.mercadoLivre.shipping=99;
+ for(const [sku,consumo,composicao,frete] of [
+  ['LENCO',0.35,[],5],['FORRO',1.8,[],10.8],['FORRO',3,[],15],
+  ['KIT5-FORRINHO',0.75,[5],5],['KIT10-FORRINHO',1.5,[10],9],['KIT20-FORRINHO',3,[20],15],
+ ] as Array<[string,number,number[],number]>){
+  const r=calcularSku(sku,10,consumo,composicao,p);
+  assert.equal(r.motivo,'');
+  assert.ok(Math.abs(r.detalhes.mercadoLivre!.totalCost-(10*consumo+3+frete))<1e-8);
+  assert.equal(r.prices.dominioProprio,Math.min(r.prices.shopee!,r.prices.mercadoLivre!,r.prices.tiktokShop!));
+  const csv=linhaPrecos({produtoId:'a',sku,idOlist:null,resultado:r,motivo:null});
+  assert.equal(csv.split(';')[8].replaceAll('"',''),r.prices.mercadoLivre!.toFixed(2).replace('.',','));
+ }
+});

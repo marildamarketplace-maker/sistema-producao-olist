@@ -47,3 +47,26 @@ test("medidas preenchem metragem e atualizam custos em desktop e mobile", { skip
     assert.equal(await cdp.avaliar('document.querySelectorAll("input")[1].value'), "0,12");
   }
 });
+
+test("falha de um canal preserva os demais e permite recuperação", { skip: !chrome }, async t => {
+  const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/pricing-calculator-browser.tsx");
+  for (const width of [390, 1440]) for (const tema of ["light", "dark"]) {
+    await cdp.pedir("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    await cdp.pedir("Page.navigate", { url: `${url}?tema=${tema}` });
+    await ate(() => cdp.avaliar<boolean>('document.querySelectorAll("article").length === 4'), "Resultados iniciais ausentes");
+    await cdp.avaliar('[...document.querySelectorAll("summary")].find(s => s.textContent.includes("Percentuais do cálculo")).click()');
+    const preencher = async (value: string) => cdp.avaliar(`(() => {
+      const field = [...document.querySelectorAll("fieldset")].find(f => f.querySelector("legend").textContent === "Shopee").querySelectorAll("input")[1];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await preencher("99");
+    await ate(() => cdp.avaliar<boolean>('document.querySelectorAll("article").length === 2 && [...document.querySelectorAll("[role=alert]")].some(e => e.textContent.includes("Shopee"))'), "Falha parcial não preservou canais válidos");
+    assert.deepEqual(await cdp.avaliar('[...document.querySelectorAll("article h2")].map(e => e.textContent)'), ["Mercado Livre Premium", "TikTok Shop"]);
+    assert.equal(await cdp.avaliar('document.querySelector("tbody").rows.length'), 2);
+    assert.equal(await cdp.avaliar('document.body.innerText.includes("O preço do site está indisponível")'), true);
+    assert.equal(await cdp.avaliar('document.documentElement.scrollWidth <= innerWidth'), true);
+    await preencher("0");
+    await ate(() => cdp.avaliar<boolean>('document.querySelectorAll("article").length === 4 && !document.querySelector("[role=alert]")'), "Canal não se recuperou após correção");
+  }
+});

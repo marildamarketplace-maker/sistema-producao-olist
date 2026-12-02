@@ -22,7 +22,10 @@ export const MARKETPLACE_FEES: Record<MarketplaceId, MarketplaceFeeConfig> = {
     id: "shopee",
     name: "Shopee",
     ranges: [
-      { minPrice: 0, maxPrice: 79.99, percentage: 0.2, fixedFee: 4 },
+      // Política CNPJ vigente desde 01/10/2026:
+      // https://seller.shopee.com.br/edu/article/26839
+      { minPrice: 0, maxPrice: 8.99, percentage: 0.2, fixedFee: 0, proportionalFixedFee: 0.5 },
+      { minPrice: 9, maxPrice: 79.99, percentage: 0.2, fixedFee: 4.5 },
       { minPrice: 80, maxPrice: 99.99, percentage: 0.14, fixedFee: 16 },
       { minPrice: 100, maxPrice: 199.99, percentage: 0.14, fixedFee: 20 },
       { minPrice: 200, maxPrice: 499.99, percentage: 0.14, fixedFee: 26 },

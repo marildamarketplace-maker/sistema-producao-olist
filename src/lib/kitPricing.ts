@@ -32,6 +32,14 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
   if (quantities.some(quantity => !Number.isSafeInteger(quantity) || quantity < 2)) {
     throw new Error("Informe uma quantidade inteira de pelo menos 2 unidades por kit.");
   }
+  return calculateSalePrices(input, channelId, options, quantities, channelOptions, estimateShipping);
+}
+
+/** Motor comum para venda avulsa (1) e kits; metragem de entrada por peça. */
+export function calculateSalePrices(input: PricingInput, channelId: SalesChannelId, options: KitOptions, quantities: readonly number[] = KIT_PROFIT_REDUCTIONS.map(kit => kit.quantity), channelOptions?: Partial<Record<SalesChannelId, KitOptions>>, estimateShipping = false) {
+  if (quantities.some(quantity => !Number.isSafeInteger(quantity) || quantity < 1)) {
+    throw new Error('Informe uma quantidade inteira positiva.');
+  }
   if (Object.values(input).some(value => !Number.isFinite(value) || value < 0)
     || Object.values(options).some(value => !Number.isFinite(value) || value < 0)
     || input.pricePerMeter <= 0 || input.metersUsed <= 0) {
@@ -52,7 +60,7 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
     ...input, extraCosts: input.extraCosts + shipping,
   }, [effectiveConfig]);
   const results = [...new Set(quantities)].map(quantity => {
-    const profitReductionPercentage = Math.min(100, PROFIT_REDUCTION_PER_ITEM * quantity);
+    const profitReductionPercentage = quantity === 1 ? 0 : Math.min(100, PROFIT_REDUCTION_PER_ITEM * quantity);
     const kitShipping = estimateShipping && channelId === 'mercadoLivre' ? estimateMercadoLivreShipping(input.metersUsed * quantity) : shipping;
     const targetProfitPerUnit = unit.estimatedProfit * (1 - profitReductionPercentage / 100);
     const [result] = PricingCalculatorUtils.calculateChannelPrices({
@@ -79,7 +87,7 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
   });
   if (ownDomain) {
     const marketplaces = (['shopee', 'mercadoLivre', 'tiktokShop'] as const).map(id =>
-      calculateKitPrices(input, id, channelOptions?.[id] ?? EMPTY_KIT_OPTIONS, quantities, undefined, estimateShipping));
+      calculateSalePrices(input, id, channelOptions?.[id] ?? EMPTY_KIT_OPTIONS, quantities, undefined, estimateShipping));
     return results.map((kit, index) => {
       const price = Math.min(...marketplaces.map(rows => rows[index].recommendedPrice));
       const taxes = price * input.taxesPercentage / 100;

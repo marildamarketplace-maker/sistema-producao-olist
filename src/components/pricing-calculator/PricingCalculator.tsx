@@ -1,13 +1,13 @@
 "use client";
 
-import { estimateMercadoLivreShipping } from "@/lib/mercadoLivreShipping";
+import { calculateSaleChannel, calculateSaleChannels } from "@/lib/salePricing";
 import { useMemo, useState } from "react";
 import { calculateFabricConsumption } from "@/lib/fabricConsumption";
 import { calculateAdvertisingScenarios } from "@/lib/advertisingReturn";
-import { calculateKitPrices, EMPTY_KIT_OPTIONS, KitOptions, parseKitQuantities } from "@/lib/kitPricing";
+import { KitOptions, KitPricing, parseKitQuantities } from "@/lib/kitPricing";
 import { SalesChannelId } from "@/lib/marketplaceFees";
 import { DEFAULT_PERCENTAGES } from "@/lib/marketplaceFees";
-import { MarketplacePricing, PricingCalculatorUtils, PricingInput } from "@/lib/pricingCalculator";
+import { PricingInput } from "@/lib/pricingCalculator";
 
 type FormState = {
   pricePerMeter: string;
@@ -67,20 +67,19 @@ const INITIAL_KIT_FORM: KitFormState = {
   shipping: "0", advertisingPercentage: "0", affiliatePercentage: "0", shippingPercentage: "0",
 };
 
-function KitSimulation({ input, channelId, options, quantity, allOptions }: { allOptions: Record<SalesChannelId, KitFormState>; input: PricingInput; channelId: SalesChannelId; options: KitFormState; quantity: string }) {
+function KitSimulation({ input, channelId, quantity, allOptions }: { allOptions: Record<SalesChannelId, KitFormState>; input: PricingInput; channelId: SalesChannelId; quantity: string }) {
   const ownDomain = channelId === "dominioProprio";
   const simulation = useMemo(() => {
     try {
-      const values = Object.fromEntries(Object.entries(options).map(([key, value]) => [key, parseDecimal(value)])) as KitOptions;
       const quantities = parseKitQuantities(quantity);
       if (!quantities) return null;
       const channelOptions = Object.fromEntries(Object.entries(allOptions).map(([id, form]) => [id,
         Object.fromEntries(Object.entries(form).map(([key, value]) => [key, parseDecimal(value)]))])) as Record<SalesChannelId, KitOptions>;
-      return calculateKitPrices(input, channelId, ownDomain ? EMPTY_KIT_OPTIONS : values, quantities, channelOptions, true);
+      return calculateSaleChannel(input, channelId, quantities, channelOptions);
     } catch {
       return null;
     }
-  }, [input, channelId, options, ownDomain, quantity, allOptions]);
+  }, [input, channelId, quantity, allOptions]);
   return <details className="mt-5 min-w-0 border-t border-slate-200 pt-4">
     <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-semibold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500">Preço recomendado para kits</summary>
     <p className="mt-2 text-xs text-slate-600">Metragem por peça × quantidade do kit. Gastos extras são por kit, sem multiplicar. Taxas recalculadas pelo preço final do kit. A meta de lucro por peça tem redução de 7% × quantidade de peças: 14% no kit de 2, 21% no de 3 e 35% no de 5, em relação à venda avulsa nas mesmas condições, limitada a 100% para kits maiores. A margem desejada e o arredondamento podem elevar o lucro final.</p>
@@ -118,7 +117,7 @@ function KitSimulation({ input, channelId, options, quantity, allOptions }: { al
   </details>;
 }
 
-function ResultCard({ result, isLowest, input, kitOptions, kitQuantity, allOptions }: { allOptions: Record<SalesChannelId, KitFormState>; result: MarketplacePricing; isLowest: boolean; input: PricingInput; kitOptions: KitFormState; kitQuantity: string }) {
+function ResultCard({ result, isLowest, input, kitQuantity, allOptions }: { allOptions: Record<SalesChannelId, KitFormState>; result: KitPricing; isLowest: boolean; input: PricingInput; kitQuantity: string }) {
   const isOwnDomain = result.marketplaceId === "dominioProprio";
   const scenarios = calculateAdvertisingScenarios(result);
   const metric = result.marketplaceId === "tiktokShop" ? "ROI" : "ROAS";
@@ -153,22 +152,24 @@ function ResultCard({ result, isLowest, input, kitOptions, kitQuantity, allOptio
     <div className="mt-5 border-t border-slate-200 pt-3">
       <DetailRow label="Custo material" value={formatCurrency(result.materialCost)} />
       <DetailRow label="Gastos extras" value={formatCurrency(input.extraCosts)} />
-      {result.marketplaceId === "mercadoLivre" && <DetailRow label="Frete grátis estimado" value={formatCurrency(estimateMercadoLivreShipping(input.metersUsed))} />}
+      {result.marketplaceId === "mercadoLivre" && <DetailRow label="Frete grátis estimado" value={formatCurrency(result.shipping)} />}
       {!isOwnDomain && <>
       <DetailRow label="Custo do produto" value={formatCurrency(result.totalCost)} />
       <DetailRow label="Marketplace" value={formatCurrency(result.marketplaceCost)} />
+      {result.marketplaceId !== "mercadoLivre" && <DetailRow label="Frete" value={formatCurrency(result.shipping)} />}
+      {([['advertising', 'Reserva para anúncios'], ['affiliates', 'Afiliados'], ['shippingService', 'Programa de envio']] as const).map(([key, label]) => <DetailRow key={key} label={label} value={formatCurrency(result[key])} />)}
       <DetailRow label="Taxa percentual" value={`${percentageFormatter.format(result.percentageFee)}%`} />
       <DetailRow label="Taxa fixa" value={formatCurrency(result.fixedFee)} />
       </>}
       <DetailRow label="Impostos" value={formatCurrency(result.taxes)} />
       <DetailRow label="Trabalho" value={formatCurrency(result.labor)} />
-      <DetailRow label="Lucro antes de anúncios" value={formatCurrency(result.estimatedProfit)} />
+      <DetailRow label="Lucro após reserva para anúncios" value={formatCurrency(result.estimatedProfit)} />
     </div>
     <div className="mt-3 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2.5 text-sm">
-      <span className="font-medium text-slate-600">Margem antes de anúncios</span>
+      <span className="font-medium text-slate-600">Margem após reserva para anúncios</span>
       <span className="font-semibold text-slate-900">{percentageFormatter.format(result.netMargin)}%</span>
     </div>
-    <KitSimulation allOptions={allOptions} input={input} channelId={result.marketplaceId} options={kitOptions} quantity={kitQuantity} />
+    <KitSimulation allOptions={allOptions} input={input} channelId={result.marketplaceId} quantity={kitQuantity} />
   </article>;
 }
 
@@ -221,13 +222,17 @@ export function PricingCalculator() {
     if (hasInvalidValue || values.pricePerMeter <= 0 || values.metersUsed <= 0 || totalPercentage >= 80) return null;
 
     try {
-      return PricingCalculatorUtils.calculateMarketplacePrices(values, true, true);
+      const channelOptions = Object.fromEntries(Object.entries(kitForms).map(([id, fields]) => [id,
+        Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, parseDecimal(value)]))])) as Record<SalesChannelId, KitOptions>;
+      const { results, errors } = calculateSaleChannels(values, channelOptions);
+      return { results: Object.values(results), errors };
     } catch {
       return null;
     }
-  }, [form]);
+  }, [form, kitForms]);
 
-  const lowestPrice = calculation ? Math.min(...calculation.map((result) => result.recommendedPrice)) : null;
+  const prices = calculation?.results ?? [];
+  const lowestPrice = prices.length ? Math.min(...prices.map((result) => result.recommendedPrice)) : null;
 
   function updateField(field: keyof FormState, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
@@ -278,7 +283,7 @@ export function PricingCalculator() {
             </div>
           </label>)}
         </div>
-        <p className="mt-5 text-xs text-slate-600">Custos adicionais para a simulação dos kits. Frete em reais por kit; demais campos em percentual. Zero desconsidera o custo. Os valores são independentes por canal.</p>
+        <p className="mt-5 text-xs text-slate-600">Custos adicionais para vendas avulsas e kits. Frete em reais por kit; demais campos em percentual. Zero desconsidera o custo. Os valores são independentes por canal.</p>
         <div className="mt-4 space-y-4">
           {KIT_CHANNELS.map(channel => <fieldset key={channel.id} className="min-w-0 rounded-md border border-slate-200 p-4">
             <legend className="px-1 text-sm font-semibold text-slate-900">{channel.name}</legend>
@@ -299,10 +304,15 @@ export function PricingCalculator() {
 
     {!calculation && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Preencha valores positivos. A soma de imposto, trabalho e lucro deve permitir o cálculo do preço.</div>}
 
-    {calculation && <>
+    {calculation && calculation.errors.length > 0 && <div role="alert" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+      {calculation.errors.map(error => <p key={error}>{error} Revise os custos e percentuais desse canal.</p>)}
+      <p>O preço do site está indisponível até que todos os marketplaces possam ser comparados. Os resultados disponíveis aparecem abaixo.</p>
+    </div>}
+
+    {prices.length > 0 && <>
       <p className="text-sm text-slate-600">ROAS (Shopee, Mercado Livre e Domínio Próprio) e ROI (TikTok) são múltiplos de receita por real gasto em publicidade. Mínimo = preço ÷ sobra após material, extras, taxas, impostos e trabalho. Intermediário e bom são simulações que preservam 25% e 50% dessa sobra como lucro após anúncios. Inclua todos os custos por venda; a simulação não consulta campanhas e considera a receita atribuída igual ao preço recomendado.</p>
       <div className="grid gap-5 xl:grid-cols-2">
-        {calculation.map((result) => <ResultCard allOptions={kitForms} key={result.marketplaceId} result={result} kitOptions={kitForms[result.marketplaceId]} kitQuantity={kitQuantity} input={Object.fromEntries(Object.entries(form).map(([key, value]) => [key, parseDecimal(value)])) as PricingInput} isLowest={result.recommendedPrice === lowestPrice} />)}
+        {prices.map((result) => <ResultCard allOptions={kitForms} key={result.marketplaceId} result={result} kitQuantity={kitQuantity} input={Object.fromEntries(Object.entries(form).map(([key, value]) => [key, parseDecimal(value)])) as PricingInput} isLowest={result.recommendedPrice === lowestPrice} />)}
       </div>
 
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -312,10 +322,10 @@ export function PricingCalculator() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr><th className="px-5 py-3">Canal de venda</th><th className="px-5 py-3">Preço recomendado</th><th className="px-5 py-3">Taxas de marketplace</th><th className="px-5 py-3">Lucro antes de anúncios</th></tr>
+              <tr><th className="px-5 py-3">Canal de venda</th><th className="px-5 py-3">Preço recomendado</th><th className="px-5 py-3">Taxas de marketplace</th><th className="px-5 py-3">Lucro após reserva para anúncios</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {calculation.map((result) => <tr key={result.marketplaceId} className={result.recommendedPrice === lowestPrice ? "bg-emerald-50" : ""}>
+              {prices.map((result) => <tr key={result.marketplaceId} className={result.recommendedPrice === lowestPrice ? "bg-emerald-50" : ""}>
                 <td className="px-5 py-4 font-medium text-slate-900">{result.marketplaceName}{result.recommendedPrice === lowestPrice && <span className="ml-2 text-xs font-semibold text-emerald-700">Menor preço</span>}</td>
                 <td className="px-5 py-4 font-semibold text-slate-900">{formatCurrency(result.recommendedPrice)}</td>
                 <td className="px-5 py-4 text-slate-600">{formatCurrency(result.marketplaceCost)}</td>
