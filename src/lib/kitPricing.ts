@@ -1,3 +1,4 @@
+import { estimateMercadoLivreShipping } from "./mercadoLivreShipping";
 import { MARKETPLACE_FEES, OWN_DOMAIN_FEES, SalesChannelId } from './marketplaceFees';
 import { PricingCalculatorUtils, PricingInput } from './pricingCalculator';
 
@@ -27,7 +28,7 @@ export function parseKitQuantities(value: string): number[] | null {
   return [...new Set(quantities)].sort((a, b) => a - b);
 }
 
-export function calculateKitPrices(input: PricingInput, channelId: SalesChannelId, options: KitOptions, quantities: readonly number[] = KIT_PROFIT_REDUCTIONS.map(kit => kit.quantity), channelOptions?: Partial<Record<SalesChannelId, KitOptions>>) {
+export function calculateKitPrices(input: PricingInput, channelId: SalesChannelId, options: KitOptions, quantities: readonly number[] = KIT_PROFIT_REDUCTIONS.map(kit => kit.quantity), channelOptions?: Partial<Record<SalesChannelId, KitOptions>>, estimateShipping = false) {
   if (quantities.some(quantity => !Number.isSafeInteger(quantity) || quantity < 2)) {
     throw new Error("Informe uma quantidade inteira de pelo menos 2 unidades por kit.");
   }
@@ -41,7 +42,7 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
   const advertisingRate = ownDomain ? 0 : options.advertisingPercentage / 100;
   const affiliateRate = channelId === 'tiktokShop' ? options.affiliatePercentage / 100 : 0;
   const shippingRate = channelId === 'tiktokShop' ? options.shippingPercentage / 100 : 0;
-  const shipping = ownDomain ? 0 : options.shipping;
+  const shipping = ownDomain ? 0 : estimateShipping && channelId === 'mercadoLivre' ? estimateMercadoLivreShipping(input.metersUsed) : options.shipping;
   const extraRate = advertisingRate + affiliateRate + shippingRate;
   const effectiveConfig = {
     ...config,
@@ -52,12 +53,13 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
   }, [effectiveConfig]);
   const results = [...new Set(quantities)].map(quantity => {
     const profitReductionPercentage = Math.min(100, PROFIT_REDUCTION_PER_ITEM * quantity);
+    const kitShipping = estimateShipping && channelId === 'mercadoLivre' ? estimateMercadoLivreShipping(input.metersUsed * quantity) : shipping;
     const targetProfitPerUnit = unit.estimatedProfit * (1 - profitReductionPercentage / 100);
     const [result] = PricingCalculatorUtils.calculateChannelPrices({
       ...input,
       metersUsed: input.metersUsed * quantity,
-      // Embalagem e extras são por kit; frete também é cobrado uma vez.
-      extraCosts: input.extraCosts + shipping,
+      // Embalagem, extras e frete são cobrados uma vez por kit.
+      extraCosts: input.extraCosts + kitShipping,
     }, [effectiveConfig], targetProfitPerUnit * quantity);
     const advertising = result.recommendedPrice * advertisingRate;
     const affiliates = result.recommendedPrice * affiliateRate;
@@ -70,14 +72,14 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
       extraCosts: input.extraCosts,
       percentageFee: result.percentageFee - extraRate * 100,
       marketplaceCost: result.marketplaceCost - advertising - affiliates - shippingService,
-      shipping, advertising, affiliates, shippingService,
+      shipping: kitShipping, advertising, affiliates, shippingService,
       unitPrice: result.recommendedPrice / quantity,
       profitPerUnit: result.estimatedProfit / quantity,
     };
   });
   if (ownDomain) {
     const marketplaces = (['shopee', 'mercadoLivre', 'tiktokShop'] as const).map(id =>
-      calculateKitPrices(input, id, channelOptions?.[id] ?? EMPTY_KIT_OPTIONS, quantities));
+      calculateKitPrices(input, id, channelOptions?.[id] ?? EMPTY_KIT_OPTIONS, quantities, undefined, estimateShipping));
     return results.map((kit, index) => {
       const price = Math.min(...marketplaces.map(rows => rows[index].recommendedPrice));
       const taxes = price * input.taxesPercentage / 100;

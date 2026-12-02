@@ -1,5 +1,6 @@
 "use client";
 
+import { estimateMercadoLivreShipping } from "@/lib/mercadoLivreShipping";
 import { useMemo, useState } from "react";
 import { calculateFabricConsumption } from "@/lib/fabricConsumption";
 import { calculateAdvertisingScenarios } from "@/lib/advertisingReturn";
@@ -75,7 +76,7 @@ function KitSimulation({ input, channelId, options, quantity, allOptions }: { al
       if (!quantities) return null;
       const channelOptions = Object.fromEntries(Object.entries(allOptions).map(([id, form]) => [id,
         Object.fromEntries(Object.entries(form).map(([key, value]) => [key, parseDecimal(value)]))])) as Record<SalesChannelId, KitOptions>;
-      return calculateKitPrices(input, channelId, ownDomain ? EMPTY_KIT_OPTIONS : values, quantities, channelOptions);
+      return calculateKitPrices(input, channelId, ownDomain ? EMPTY_KIT_OPTIONS : values, quantities, channelOptions, true);
     } catch {
       return null;
     }
@@ -83,7 +84,7 @@ function KitSimulation({ input, channelId, options, quantity, allOptions }: { al
   return <details className="mt-5 min-w-0 border-t border-slate-200 pt-4">
     <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-semibold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500">Preço recomendado para kits</summary>
     <p className="mt-2 text-xs text-slate-600">Metragem por peça × quantidade do kit. Gastos extras são por kit, sem multiplicar. Taxas recalculadas pelo preço final do kit. A meta de lucro por peça tem redução de 7% × quantidade de peças: 14% no kit de 2, 21% no de 3 e 35% no de 5, em relação à venda avulsa nas mesmas condições, limitada a 100% para kits maiores. A margem desejada e o arredondamento podem elevar o lucro final.</p>
-    <p className="mt-3 text-xs text-slate-600">{ownDomain ? "Preço igual ao menor marketplace para a mesma quantidade. Sem taxas de marketplace ou reserva para anúncios no site." : "Configure os custos em Percentuais do cálculo, no início da tela; zero significa que o custo não será considerado. Lucro desejado preservado após a reserva para anúncios. As taxas são as cadastradas na calculadora; confirme as condições do anúncio."}</p>
+    <p className="mt-3 text-xs text-slate-600">{ownDomain ? "Preço igual ao menor marketplace para a mesma quantidade. Sem taxas de marketplace ou reserva para anúncios no site." : "Mercado Livre: frete estimado de R$ 6/m, piso R$ 5 e teto R$ 15 pela metragem total do kit. Demais custos em Percentuais do cálculo; zero desconsidera esses custos. Lucro desejado preservado após a reserva para anúncios. As taxas são as cadastradas na calculadora; confirme as condições do anúncio."}</p>
     {!simulation ? <p role="alert" className="mt-3 text-sm text-red-700">Não foi possível calcular os kits. Informe uma quantidade inteira de pelo menos 2 unidades, revise os custos e reduza os percentuais; a soma das taxas e margens deve ser menor que 100%.</p> : <div className="mt-4 space-y-3" aria-live="polite">
       {simulation.map(kit => <details key={kit.quantity} className="rounded-md border border-slate-200 p-3">
         <summary className="min-h-11 cursor-pointer rounded-md py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500">
@@ -151,7 +152,8 @@ function ResultCard({ result, isLowest, input, kitOptions, kitQuantity, allOptio
     </details>
     <div className="mt-5 border-t border-slate-200 pt-3">
       <DetailRow label="Custo material" value={formatCurrency(result.materialCost)} />
-      <DetailRow label="Gastos extras" value={formatCurrency(result.extraCosts)} />
+      <DetailRow label="Gastos extras" value={formatCurrency(input.extraCosts)} />
+      {result.marketplaceId === "mercadoLivre" && <DetailRow label="Frete grátis estimado" value={formatCurrency(estimateMercadoLivreShipping(input.metersUsed))} />}
       {!isOwnDomain && <>
       <DetailRow label="Custo do produto" value={formatCurrency(result.totalCost)} />
       <DetailRow label="Marketplace" value={formatCurrency(result.marketplaceCost)} />
@@ -219,7 +221,7 @@ export function PricingCalculator() {
     if (hasInvalidValue || values.pricePerMeter <= 0 || values.metersUsed <= 0 || totalPercentage >= 80) return null;
 
     try {
-      return PricingCalculatorUtils.calculateMarketplacePrices(values, true);
+      return PricingCalculatorUtils.calculateMarketplacePrices(values, true, true);
     } catch {
       return null;
     }
@@ -280,8 +282,9 @@ export function PricingCalculator() {
         <div className="mt-4 space-y-4">
           {KIT_CHANNELS.map(channel => <fieldset key={channel.id} className="min-w-0 rounded-md border border-slate-200 p-4">
             <legend className="px-1 text-sm font-semibold text-slate-900">{channel.name}</legend>
+            {channel.id === "mercadoLivre" && <p className="mb-3 text-sm text-slate-600">Frete grátis estimado: R$ 6 por metro consumido, com piso de R$ 5 e teto de R$ 15 por venda/kit. Nos kits, considera a metragem total.</p>}
             <div className="grid gap-4 sm:grid-cols-2">
-              {KIT_FIELDS.filter(field => !field.tiktokOnly || channel.id === "tiktokShop").map(field => <label key={field.key} className="block text-sm font-medium text-slate-700">
+              {KIT_FIELDS.filter(field => (field.key !== "shipping" || channel.id !== "mercadoLivre") && (!field.tiktokOnly || channel.id === "tiktokShop")).map(field => <label key={field.key} className="block text-sm font-medium text-slate-700">
                 {field.label}
                 <input className="input mt-1 min-h-11" inputMode="decimal" value={kitForms[channel.id][field.key]} onChange={event => {
                   const value = event.target.value;

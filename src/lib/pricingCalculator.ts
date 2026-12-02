@@ -1,3 +1,4 @@
+import { estimateMercadoLivreShipping } from "./mercadoLivreShipping";
 import { FeeRange, MARKETPLACE_FEES, OWN_DOMAIN_FEES, SalesChannelId, MarketplaceFeeConfig } from "@/lib/marketplaceFees";
 
 export type PricingInput = {
@@ -93,10 +94,13 @@ export class PricingCalculatorUtils {
     return this.isPriceInRange(candidate, range) ? candidate : null;
   }
 
-  static calculateMarketplacePrices(input: PricingInput, includeOwnDomain = false): MarketplacePricing[] {
+  static calculateMarketplacePrices(input: PricingInput, includeOwnDomain = false, estimateShipping = false): MarketplacePricing[] {
     const channels = Object.values(MARKETPLACE_FEES);
     if (includeOwnDomain) channels.push(OWN_DOMAIN_FEES);
-    const results = this.calculateChannelPrices(input, channels);
+    const results = channels.flatMap(channel => {
+      const shipping = estimateShipping && channel.id === 'mercadoLivre' ? estimateMercadoLivreShipping(input.metersUsed) : 0;
+      return this.calculateChannelPrices({ ...input, extraCosts: input.extraCosts + shipping }, [channel]);
+    });
     if (includeOwnDomain) {
       const price = Math.min(...results.filter(r => r.marketplaceId !== 'dominioProprio').map(r => r.recommendedPrice));
       const site = results.find(r => r.marketplaceId === 'dominioProprio')!;
