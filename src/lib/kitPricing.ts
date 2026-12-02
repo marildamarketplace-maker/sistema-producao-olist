@@ -27,7 +27,7 @@ export function parseKitQuantities(value: string): number[] | null {
   return [...new Set(quantities)].sort((a, b) => a - b);
 }
 
-export function calculateKitPrices(input: PricingInput, channelId: SalesChannelId, options: KitOptions, quantities: readonly number[] = KIT_PROFIT_REDUCTIONS.map(kit => kit.quantity)) {
+export function calculateKitPrices(input: PricingInput, channelId: SalesChannelId, options: KitOptions, quantities: readonly number[] = KIT_PROFIT_REDUCTIONS.map(kit => kit.quantity), channelOptions?: Partial<Record<SalesChannelId, KitOptions>>) {
   if (quantities.some(quantity => !Number.isSafeInteger(quantity) || quantity < 2)) {
     throw new Error("Informe uma quantidade inteira de pelo menos 2 unidades por kit.");
   }
@@ -50,7 +50,7 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
   const [unit] = PricingCalculatorUtils.calculateChannelPrices({
     ...input, extraCosts: input.extraCosts + shipping,
   }, [effectiveConfig]);
-  return [...new Set(quantities)].map(quantity => {
+  const results = [...new Set(quantities)].map(quantity => {
     const profitReductionPercentage = Math.min(100, PROFIT_REDUCTION_PER_ITEM * quantity);
     const targetProfitPerUnit = unit.estimatedProfit * (1 - profitReductionPercentage / 100);
     const [result] = PricingCalculatorUtils.calculateChannelPrices({
@@ -75,5 +75,19 @@ export function calculateKitPrices(input: PricingInput, channelId: SalesChannelI
       profitPerUnit: result.estimatedProfit / quantity,
     };
   });
+  if (ownDomain) {
+    const marketplaces = (['shopee', 'mercadoLivre', 'tiktokShop'] as const).map(id =>
+      calculateKitPrices(input, id, channelOptions?.[id] ?? EMPTY_KIT_OPTIONS, quantities));
+    return results.map((kit, index) => {
+      const price = Math.min(...marketplaces.map(rows => rows[index].recommendedPrice));
+      const taxes = price * input.taxesPercentage / 100;
+      const labor = price * input.laborPercentage / 100;
+      const estimatedProfit = price - kit.totalCost - taxes - labor;
+      return { ...kit, recommendedPrice: price, taxes, labor, estimatedProfit,
+        netMargin: estimatedProfit / price * 100, unitPrice: price / kit.quantity,
+        profitPerUnit: estimatedProfit / kit.quantity };
+    });
+  }
+  return results;
 }
 export type KitPricing = ReturnType<typeof calculateKitPrices>[number];

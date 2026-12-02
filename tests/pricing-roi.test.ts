@@ -59,7 +59,7 @@ test('domínio próprio considera material, extras, impostos, trabalho e lucro s
   assert.equal(ownDomain.percentageFee, 0);
   assert.equal(ownDomain.fixedFee, 0);
   assert.ok(Math.abs(ownDomain.minimumPrice - 50 / 0.61) < 1e-10);
-  assert.equal(ownDomain.recommendedPrice, 85.9);
+  assert.equal(ownDomain.recommendedPrice, Math.min(...marketplaces.map(r => r.recommendedPrice)));
   assert.equal(ownDomain.taxes, ownDomain.recommendedPrice * 0.04);
   assert.equal(ownDomain.labor, ownDomain.recommendedPrice * 0.25);
   assert.equal(ownDomain.estimatedProfit, ownDomain.recommendedPrice - 50 - ownDomain.taxes - ownDomain.labor);

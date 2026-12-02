@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateKitPrices, EMPTY_KIT_OPTIONS, parseKitQuantities } from '../src/lib/kitPricing';
 import { PricingCalculatorUtils } from '../src/lib/pricingCalculator';
-import { SalesChannelId } from '../src/lib/marketplaceFees';
+import { MARKETPLACE_FEES, OWN_DOMAIN_FEES, SalesChannelId } from '../src/lib/marketplaceFees';
 
 const input = { pricePerMeter: 10, metersUsed: 1, extraCosts: 3, taxesPercentage: 4, laborPercentage: 15, profitPercentage: 15 };
 
@@ -44,7 +44,7 @@ for (const channel of ['shopee', 'mercadoLivre', 'tiktokShop', 'dominioProprio']
   });
   test(`${channel}: aplica redução na meta de lucro por peça da venda avulsa`, () => {
     for (const kit of calculateKitPrices(input, channel, EMPTY_KIT_OPTIONS)) {
-      const base = PricingCalculatorUtils.calculateMarketplacePrices({ ...input, metersUsed: input.metersUsed }, true).find(price => price.marketplaceId === channel)!;
+      const base = PricingCalculatorUtils.calculateChannelPrices(input, [channel === 'dominioProprio' ? OWN_DOMAIN_FEES : MARKETPLACE_FEES[channel]])[0];
       assert.ok(kit.estimatedProfit + 0.001 >= base.estimatedProfit * kit.quantity * (1 - kit.profitReductionPercentage / 100));
       assert.equal(kit.targetProfitPerUnit, base.estimatedProfit * (1 - kit.profitReductionPercentage / 100));
       assert.ok(kit.profitPerUnit + 0.001 >= kit.targetProfitPerUnit);
@@ -69,16 +69,16 @@ test('rejeita entradas inválidas e percentuais inviáveis', () => {
 });
 
 
-test('regressão: material de R$ 3,75 preserva lucro avulso nos kits do domínio próprio', () => {
+test('site dos kits herda o menor marketplace na mesma quantidade e recalcula lucro', () => {
   const values = { ...input, pricePerMeter: 3.75, extraCosts: 0, laborPercentage: 25, profitPercentage: 15 };
-  const unit = PricingCalculatorUtils.calculateMarketplacePrices(values, true).find(p => p.marketplaceId === 'dominioProprio')!;
-  assert.equal(unit.recommendedPrice, 10.9);
   const kits = calculateKitPrices(values, 'dominioProprio', EMPTY_KIT_OPTIONS);
-  assert.deepEqual(kits.map(k => k.profitReductionPercentage), [14, 21, 35]);
-  assert.deepEqual(kits.map(k => k.recommendedPrice), [20.9, 30.9, 45.9]);
-  for (const kit of kits) assert.ok(kit.estimatedProfit >= unit.estimatedProfit * kit.quantity * (1 - kit.profitReductionPercentage / 100) - 0.001);
+  const canais = (['shopee', 'mercadoLivre', 'tiktokShop'] as const).map(c => calculateKitPrices(values, c, EMPTY_KIT_OPTIONS));
+  for (const [i, kit] of kits.entries()) {
+    assert.equal(kit.recommendedPrice, Math.min(...canais.map(rows => rows[i].recommendedPrice)));
+    assert.equal(kit.estimatedProfit, kit.recommendedPrice - kit.totalCost - kit.taxes - kit.labor);
+    assert.equal(kit.unitPrice, kit.recommendedPrice / kit.quantity);
+  }
 });
-
 
 test('Premium: simula reduções de 14%, 21% e 35% no exemplo de material de R$ 3,75', () => {
   const kits = calculateKitPrices({ pricePerMeter: 3.75, metersUsed: 1, extraCosts: 0, taxesPercentage: 4, laborPercentage: 25, profitPercentage: 10 }, 'mercadoLivre', EMPTY_KIT_OPTIONS);

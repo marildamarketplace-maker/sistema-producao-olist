@@ -96,7 +96,17 @@ export class PricingCalculatorUtils {
   static calculateMarketplacePrices(input: PricingInput, includeOwnDomain = false): MarketplacePricing[] {
     const channels = Object.values(MARKETPLACE_FEES);
     if (includeOwnDomain) channels.push(OWN_DOMAIN_FEES);
-    return this.calculateChannelPrices(input, channels);
+    const results = this.calculateChannelPrices(input, channels);
+    if (includeOwnDomain) {
+      const price = Math.min(...results.filter(r => r.marketplaceId !== 'dominioProprio').map(r => r.recommendedPrice));
+      const site = results.find(r => r.marketplaceId === 'dominioProprio')!;
+      const taxes = price * input.taxesPercentage / 100;
+      const labor = price * input.laborPercentage / 100;
+      Object.assign(site, { recommendedPrice: price, taxes, labor,
+        estimatedProfit: price - site.totalCost - taxes - labor,
+        netMargin: (price - site.totalCost - taxes - labor) / price * 100 });
+    }
+    return results;
   }
 
   static calculateChannelPrices(input: PricingInput, channels: readonly MarketplaceFeeConfig[], minimumProfit = 0): MarketplacePricing[] {

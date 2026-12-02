@@ -41,6 +41,10 @@
     {
       "path": "/api/cron/sincronizacao-olist",
       "schedule": "*/1 * * * *"
+    },
+    {
+      "path": "/api/cron/processar-precificacao",
+      "schedule": "*/1 * * * *"
     }
   ]
 }

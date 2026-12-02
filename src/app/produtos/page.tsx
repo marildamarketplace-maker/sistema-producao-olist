@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { PrecificacaoProdutos } from "@/components/precificacao-produtos";
 import { AccessGuard } from "@/components/access-guard";
 import { useAuth } from "@/components/auth-provider";
 import { Paginacao } from "@/components/paginacao";
@@ -351,10 +352,17 @@ async function carregarStatusProdutosFornecidos(produtos: Produto[]) {
 
 export default function ProdutosPage() {
   const { usuario } = useAuth();
+  const [precosSelecionados, setPrecosSelecionados] = useState<string[]>([]);
+  const [precosTodos, setPrecosTodos] = useState(false);
+  const [avisoSelecaoPrecos, setAvisoSelecaoPrecos] = useState("");
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [formData, setFormData] = useState<FormData>(INITIAL_FORM);
   const [filtros, setFiltros] = useState<FiltrosData>(INITIAL_FILTROS);
   const [filtrosAplicados, setFiltrosAplicados] = useState<FiltrosData>(INITIAL_FILTROS);
+  useEffect(() => {
+    setPrecosSelecionados([]); setPrecosTodos(false);
+    setAvisoSelecaoPrecos("A seleção de preços é reiniciada ao aplicar outros filtros.");
+  }, [filtrosAplicados]);
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [itensPorPagina, setItensPorPagina] = useState<number>(100);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1338,6 +1346,10 @@ export default function ProdutosPage() {
           </div>
         </form>
 
+        {avisoSelecaoPrecos && <p role="status" className="text-xs text-slate-500">{avisoSelecaoPrecos}</p>}
+        <PrecificacaoProdutos ids={precosSelecionados} todos={precosTodos} filtros={filtrosAplicados} total={produtos.length}
+          onTodos={() => { setPrecosTodos(true); setPrecosSelecionados([]); }}
+          onLimpar={() => { setPrecosTodos(false); setPrecosSelecionados([]); }} />
         {isLoading ? (
           <p className="text-sm text-slate-600">Carregando produtos...</p>
         ) : produtos.length === 0 ? (
@@ -1349,6 +1361,10 @@ export default function ProdutosPage() {
             <table className="min-w-full border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-left text-slate-600">
+                  <th className="p-3"><label className="flex min-h-11 min-w-11 items-center gap-2"><input type="checkbox" aria-label="Selecionar página para calcular preços" checked={precosTodos || (produtosPaginados.length > 0 && produtosPaginados.every(p => precosSelecionados.includes(p.id)))} onChange={e => {
+                    setPrecosTodos(false); const ids = produtosPaginados.map(p => p.id);
+                    setPrecosSelecionados(current => e.target.checked ? [...new Set([...current, ...ids])] : (precosTodos ? produtos.map(p => p.id) : current).filter(id => !ids.includes(id)));
+                  }} /></label></th>
                   <th className="p-3">Imagem</th>
                   <th className="p-3">SKU</th>
                   <th className="p-3">ID Olist</th>
@@ -1361,6 +1377,10 @@ export default function ProdutosPage() {
               <tbody>
                 {produtosPaginados.map((produto) => (
                   <tr key={produto.id} className="border-b border-slate-100">
+                    <td className="p-3"><label className="flex min-h-11 min-w-11 items-center"><input type="checkbox" aria-label={`Selecionar ${produto.sku} para calcular preços`} checked={precosTodos || precosSelecionados.includes(produto.id)} onChange={e => {
+                      setPrecosTodos(false);
+                      setPrecosSelecionados(current => e.target.checked ? [...new Set([...current, produto.id])] : (precosTodos ? produtos.map(p => p.id) : current).filter(id => id !== produto.id));
+                    }} /></label></td>
                     <td className="p-3">
                       {produto.imagem_url ? (
                         // eslint-disable-next-line @next/next/no-img-element

@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Aplicativo {
+  precificacaoJobs PrecificacaoJob[]
   produtosCalendario        CalendarioEventoProduto[]
   enviosPedidosManuais       EnvioPedidoManual[]
   id                        String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -1918,4 +1919,41 @@ model CalendarioEventoProduto {
   @@id([aplicativoId, eventoId, produtoId])
   @@index([produtoId, aplicativoId])
   @@map("calendario_evento_produtos")
+}
+
+// Acesso exclusivamente pelo backend autorizado; RLS sem políticas públicas.
+model PrecificacaoJob {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  aplicativoId String @map("aplicativo_id") @db.Uuid
+  solicitadoPor String @map("solicitado_por") @db.Uuid
+  chave String @db.Uuid
+  entrada Json
+  versao String
+  status String @default("PENDENTE")
+  total Int @default(0)
+  processados Int @default(0)
+  pendencias Int @default(0)
+  tentativas Int @default(0)
+  reservaId String? @map("reserva_id") @db.Uuid
+  reservaAte DateTime? @map("reserva_ate") @db.Timestamptz(6)
+  proximaTentativaEm DateTime @default(now()) @map("proxima_tentativa_em") @db.Timestamptz(6)
+  erro String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  finalizadoEm DateTime? @map("finalizado_em") @db.Timestamptz(6)
+  itens PrecificacaoItem[]
+  aplicativo Aplicativo @relation(fields:[aplicativoId], references:[id])
+  @@index([finalizadoEm], map:"precificacao_expiracao")
+  @@unique([aplicativoId, solicitadoPor, chave])
+  @@map("precificacao_jobs")
+}
+model PrecificacaoItem {
+  jobId String @map("job_id") @db.Uuid
+  produtoId String @map("produto_id") @db.Uuid
+  sku String
+  idOlist String? @map("id_olist")
+  resultado Json?
+  motivo String?
+  job PrecificacaoJob @relation(fields:[jobId], references:[id], onDelete:Cascade)
+  @@id([jobId,produtoId])
+  @@map("precificacao_itens")
 }
