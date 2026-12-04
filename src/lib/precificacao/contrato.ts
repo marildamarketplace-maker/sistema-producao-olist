@@ -8,6 +8,7 @@ const options = z.object({ shipping: z.number().finite().min(0).max(1_000_000), 
 export const parametrosSchema = z.object({
   taxesPercentage: percentual, laborPercentage: percentual, profitPercentage: percentual,
   extraCosts: z.number().finite().min(0).max(1_000_000),
+  extraCostsPerMeter: z.number().finite().min(0).max(1_000_000).default(0),
   channels: z.object({ shopee: options, mercadoLivre: options, tiktokShop: options }),
 }).superRefine((p, ctx) => {
   for (const id of Object.keys(MARKETPLACE_FEES) as MarketplaceId[]) {
@@ -34,7 +35,7 @@ export const criarPrecosSchema = z.object({
 export type ParametrosPrecos = z.infer<typeof parametrosSchema>;
 export type FiltrosPrecos = z.infer<typeof filtrosPrecosSchema>;
 export type EntradaPrecos = z.infer<typeof criarPrecosSchema>;
-export const parametrosIniciais: ParametrosPrecos = { taxesPercentage: DEFAULT_PERCENTAGES.taxes, laborPercentage: DEFAULT_PERCENTAGES.labor, profitPercentage: DEFAULT_PERCENTAGES.profit, extraCosts: 0,
+export const parametrosIniciais: ParametrosPrecos = { taxesPercentage: DEFAULT_PERCENTAGES.taxes, laborPercentage: DEFAULT_PERCENTAGES.labor, profitPercentage: DEFAULT_PERCENTAGES.profit, extraCosts: 0, extraCostsPerMeter: 0,
   channels: { shopee: {...EMPTY_KIT_OPTIONS}, mercadoLivre: {...EMPTY_KIT_OPTIONS}, tiktokShop: {...EMPTY_KIT_OPTIONS, shippingPercentage: TIKTOK_SHIPPING_PERCENTAGE} } };
 export const ESTADOS_ATIVOS = ['PENDENTE','PROCESSANDO'] as const;
 export function jobAtivo(status: string) { return ESTADOS_ATIVOS.some(s => s === status); }

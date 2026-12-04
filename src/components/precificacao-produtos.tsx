@@ -79,9 +79,9 @@ export function PrecificacaoProdutos({ids,todos,filtros,total,onTodos,onLimpar}:
       <button type="button" className={btn} disabled={!count||active||busy} onClick={()=>setOpen(v=>!v)} aria-expanded={open}>Calcular preços</button>
     </div>
     {open&&<div className="space-y-4 border-t border-slate-200 pt-4">
-      <p className="text-sm text-slate-600">Revise os parâmetros para {count} {count===1?'produto':'produtos'}. Frete e gastos extras são por venda/kit; nos kits será usada a regra atual com custo médio por peça.</p>
+      <p className="text-sm text-slate-600">Revise os parâmetros para {count} {count===1?'produto':'produtos'}. Frete e gastos extras fixos são por venda/kit. Gastos extras por metro são multiplicados pelo consumo total do SKU, incluindo kits; nos kits será usada a regra atual com custo médio por peça.</p>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {([['taxesPercentage','Imposto (%)'],['laborPercentage','Trabalho (%)'],['profitPercentage','Lucro (%)'],['extraCosts','Gastos extras (R$)']] as const).map(([field,label])=><label key={field} className="text-sm text-slate-700">{label}<input className="input mt-1 min-h-11" type="number" min="0" step="0.01" value={Number.isNaN(form[field])?'':form[field]} onChange={e=>global(field,e.target.value)} disabled={busy}/></label>)}
+        {([['taxesPercentage','Imposto (%)'],['laborPercentage','Trabalho (%)'],['profitPercentage','Lucro (%)'],['extraCosts','Gastos extras (R$)'],['extraCostsPerMeter','Gastos extras por metro (R$/m)']] as const).map(([field,label])=><label key={field} className="text-sm text-slate-700">{label}<input className="input mt-1 min-h-11" type="number" min="0" step="0.01" value={Number.isNaN(form[field])?'':form[field]} onChange={e=>global(field,e.target.value)} disabled={busy}/></label>)}
       </div>
       {channels.map(([id,label])=><fieldset key={id} className="min-w-0 rounded-md border border-slate-200 p-4"><legend className="px-1 text-sm font-medium">{label}</legend><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {id==='mercadoLivre'&&<p className="text-sm text-slate-600 sm:col-span-2 lg:col-span-4">Frete grátis estimado: R$ 6 por metro consumido, com piso de R$ 5 e teto de R$ 15 por venda/kit, usando a metragem total do SKU.</p>}

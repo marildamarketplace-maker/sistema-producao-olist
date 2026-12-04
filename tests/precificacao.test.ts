@@ -77,3 +77,31 @@ test('exportação calcula frete do Mercado Livre pela metragem total do SKU',()
   assert.equal(csv.split(';')[8].replaceAll('"',''),r.prices.mercadoLivre!.toFixed(2).replace('.',','));
  }
 });
+
+test('extras por metro somam ao fixo pelo consumo total, sem duplicar nos kits',()=>{
+ for(const [sku,consumo,composicao] of [
+  ['LENCO',0.35,[]],['FORRO',1.8,[]],['KIT6-MIX',3,[2,4]],['KIT6-MIX',3,[]],
+ ] as Array<[string,number,number[]]>){
+  const p=structuredClone(parametrosIniciais);p.extraCosts=3;p.extraCostsPerMeter=2;
+  const r=calcularSku(sku,10,consumo,composicao,p);
+  const equivalente=calcularSku(sku,10,consumo,composicao,{...p,extraCosts:3+2*consumo,extraCostsPerMeter:0});
+  assert.deepEqual(r,equivalente);
+  assert.equal(r.custo,10*consumo);
+  for(const canal of ['shopee','mercadoLivre','tiktokShop','dominioProprio'] as const){
+   assert.equal(r.detalhes[canal]!.extraCosts,3+2*consumo);
+   assert.ok(Math.abs(r.detalhes[canal]!.totalCost-(10*consumo+3+2*consumo+r.detalhes[canal]!.shipping))<1e-8);
+  }
+ }
+});
+
+test('extras por metro validam limites e preservam parâmetros antigos',()=>{
+ const {extraCostsPerMeter,...antigos}=parametrosIniciais;
+ assert.equal(extraCostsPerMeter,0);
+ const parsed=parametrosSchema.parse(antigos);
+ assert.equal(parsed.extraCostsPerMeter,0);
+ assert.deepEqual(calcularSku('A',10,1,[],parsed),calcularSku('A',10,1,[],parametrosIniciais));
+ for(const valor of [-1,NaN,Infinity,1_000_001,'2',null]){
+  assert.equal(parametrosSchema.safeParse({...parametrosIniciais,extraCostsPerMeter:valor}).success,false);
+ }
+ assert.equal(parametrosSchema.safeParse({...parametrosIniciais,extraCostsPerMeter:1_000_000}).success,true);
+});

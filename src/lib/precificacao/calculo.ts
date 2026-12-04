@@ -23,7 +23,7 @@ export function calcularSku(sku: string, price: number | null, consumo: number |
   if (!Number.isFinite(price) || price <= 0) throw new Error('Preço do fornecedor inválido.');
   if (!Number.isFinite(consumo) || consumo <= 0) throw new Error('Consumo do fornecedor inválido.');
   const { quantidade, origem } = quantidadeKit(sku, composicao);
-  const input: PricingInput = { taxesPercentage:p.taxesPercentage, laborPercentage:p.laborPercentage, profitPercentage:p.profitPercentage, extraCosts:p.extraCosts, pricePerMeter:price, metersUsed:consumo/quantidade };
+  const input: PricingInput = { taxesPercentage:p.taxesPercentage, laborPercentage:p.laborPercentage, profitPercentage:p.profitPercentage, extraCosts:p.extraCosts + (p.extraCostsPerMeter ?? 0) * consumo, pricePerMeter:price, metersUsed:consumo/quantidade };
   const { results: detalhes, errors: motivos } = calculateSaleChannels(input, p.channels, quantidade);
   const prices: Partial<Record<SalesChannelId, number>> = {};
   for (const id of Object.keys(detalhes) as SalesChannelId[]) {
