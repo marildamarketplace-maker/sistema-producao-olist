@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+worker_motor_forcado=""
+validar_somente=false
+for argumento in "$@"; do
+  case "$argumento" in
+    --v2) worker_motor_forcado=V2 ;;
+    --validar) validar_somente=true ;;
+    *) printf 'Opção inválida. Use iniciar-worker-v2.sh [--validar] para o V2.\n'; exit 1 ;;
+  esac
+done
+
 # Abre um terminal quando iniciado pelo gerenciador de arquivos do Ubuntu/XFCE.
 if [[ ! -t 0 || ! -t 1 ]]; then
   script_path="$(readlink -f -- "$0")"
   if command -v xfce4-terminal >/dev/null 2>&1; then
-    exec xfce4-terminal --hold --execute bash "$script_path"
+    exec xfce4-terminal --hold --execute bash "$script_path" "$@"
   elif command -v x-terminal-emulator >/dev/null 2>&1; then
-    exec x-terminal-emulator -e bash "$script_path"
+    exec x-terminal-emulator -e bash "$script_path" "$@"
   fi
   exit 1
 fi
@@ -74,7 +84,7 @@ preparar_e_iniciar() {
   if [[ "$launcher_antes" != "$(git hash-object -- iniciar-worker.sh)" ]]; then
     printf 'O iniciador foi atualizado. Reiniciando a preparação com a nova versão...\n'
     exec 9>&-
-    exec bash "$project_dir/iniciar-worker.sh"
+    exec bash "$project_dir/iniciar-worker.sh" "$@"
   fi
   printf '\n[3/5] Limpando caches locais e recriando dependências...\n'
   # Somente diretórios regeneráveis desta instalação; preserva browser e evidências.
@@ -99,8 +109,27 @@ preparar_e_iniciar() {
   # exige uma URL mesmo assim; use um destino local inoperante só neste comando.
   # Não carregue nem persista credenciais de banco na VM do worker.
   POSTGRES_DIRECT_URL='postgresql://worker:worker@127.0.0.1:1/worker_generate_only' npm ci --include=dev
+  worker_motor="${worker_motor_forcado:-}"
+  if [[ -z "$worker_motor" ]]; then
+    worker_motor="$(node --env-file="$worker_env" --print 'process.env.AUTOMATIZACAO_WORKER_MOTOR ?? "V1"')"
+  fi
+  if [[ "$worker_motor" != V1 && "$worker_motor" != V2 ]]; then
+    printf 'AUTOMATIZACAO_WORKER_MOTOR deve ser V1 ou V2.\n'
+    return 1
+  fi
+  if [[ "${validar_somente:-false}" == true && "$worker_motor" != V2 ]]; then
+    printf 'Use iniciar-worker-v2.sh --validar para conferir o V2 sem consumir tarefas.\n'
+    return 1
+  fi
+  # A escolha explícita do iniciador prevalece sobre os arquivos de configuração.
+  export AUTOMATIZACAO_WORKER_MOTOR="$worker_motor"
+  worker_node_args=(--env-file="$worker_env")
+  worker_v2_env="$(dirname -- "$worker_env")/worker-v2.env"
+  if [[ "$worker_motor" == V2 && -f "$worker_v2_env" ]]; then
+    worker_node_args+=(--env-file="$worker_v2_env")
+  fi
   printf '\n[4/5] Validando a instalação...\n'
-  node --env-file="$worker_env" --import tsx --input-type=module -e '
+  node "${worker_node_args[@]}" --import tsx --input-type=module -e '
     import sharp from "sharp";
     import { createRequire } from "node:module";
     const require = createRequire(import.meta.url);
@@ -129,7 +158,7 @@ if [[ "$artifacts_configurada" == false ]]; then
   chmod 600 "$worker_env"
   printf 'Pasta de evidências configurada: %s\n' "$artifacts_dir"
 fi
-node --env-file="$worker_env" --input-type=module -e '
+node "${worker_node_args[@]}" --input-type=module -e '
   import { access, constants } from "node:fs/promises";
   import { isAbsolute } from "node:path";
   const pasta = process.env.AUTOMATIZACAO_BROWSER_ARTIFACTS_DIR;
@@ -137,8 +166,13 @@ node --env-file="$worker_env" --input-type=module -e '
   await access(pasta, constants.R_OK | constants.W_OK | constants.X_OK);
   console.info("Pasta de evidências acessível: OK.");
 '
-printf '\n[5/5] Iniciando os workers configurados. Mantenha este terminal aberto. Ctrl+C encerra os dois processos.\n'
-node --env-file="$worker_env" --import tsx scripts/iniciar-workers.ts
+if [[ "${validar_somente:-false}" == true ]]; then
+  printf '\n[5/5] Conferindo a configuração V2 sem consumir tarefas...\n'
+  node "${worker_node_args[@]}" --import tsx scripts/automatizacao-worker-v2.ts --validar
+else
+  printf '\n[5/5] Iniciando os workers configurados. Mantenha este terminal aberto. Ctrl+C encerra os processos.\n'
+  node "${worker_node_args[@]}" --import tsx scripts/iniciar-workers.ts
+fi
 
 }
-preparar_e_iniciar
+preparar_e_iniciar "$@"

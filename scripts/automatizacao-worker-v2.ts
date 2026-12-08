@@ -2,11 +2,9 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
-import { ambienteWorkerCodex } from "../src/lib/automatizacao/ambiente-worker-codex";
-import { configurarBrowserWorker } from "../src/lib/automatizacao/browser-worker";
-import { criarClienteFilaWorker } from "../src/lib/automatizacao/cliente-fila-worker";
+import { carregarAmbienteWorkerV2, ErroInicializacaoWorkerV2, prepararWorkerV2 } from "../src/lib/automatizacao/inicializacao-worker-v2";
 import { renovarEnquantoValida } from "../src/lib/automatizacao/renovacao";
-import { configurarConsumidorV2, consumirFaseWorkerV2, resolverTokenWorkerV2, type ApiWorkerV2 } from "../src/lib/automatizacao/worker-v2";
+import { consumirFaseWorkerV2 } from "../src/lib/automatizacao/worker-v2";
 import { CAPACIDADE_WORKER_V2, respostaReservaV2Schema } from "../src/lib/automatizacao/protocolo-v2";
 import { executarCodexCli } from "../src/services/image-analysis/executarCodexCli";
 
@@ -15,24 +13,17 @@ process.once("SIGINT", () => parar.abort());
 process.once("SIGTERM", () => parar.abort());
 
 async function main() {
-  const opcoesConsumidor = configurarConsumidorV2();
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 1 || args[0] !== "--validar")) throw new ErroInicializacaoWorkerV2("ARGUMENTOS");
+  const source = await carregarAmbienteWorkerV2();
+  const { opcoesConsumidor, workerBuild, cli, browser, executable, env, api } = await prepararWorkerV2({
+    source, cwd: process.cwd(), signal: parar.signal, registrarFalha: evento => console.error(evento),
+    informar: requisito => console.info(JSON.stringify({ etapa: "V2_VALIDANDO_CONFIGURACAO", requisito })),
+  });
+  console.info(JSON.stringify({ etapa: "V2_CONFIGURACAO_OK", workerBuild, cli, protocolo: 2,
+    tamanhoLote: opcoesConsumidor.tamanhoLote, maxFasesPorProcesso: opcoesConsumidor.maxFasesPorProcesso }));
+  if (args[0] === "--validar") return;
   let fasesProcessadas = 0;
-  const token = resolverTokenWorkerV2();
-  const workerBuild = process.env.AUTOMATIZACAO_WORKER_BUILD;
-  const cli = process.env.AUTOMATIZACAO_CODEX_VERSION;
-  const destino = new URL("/api/interno/automatizacao-v2", process.env.AUTOMATIZACAO_V2_ERP_URL || process.env.AUTOMATIZACAO_ERP_URL);
-  const browser = configurarBrowserWorker();
-  if (!token || !workerBuild || !cli || !/^[a-zA-Z0-9._+-]{1,80}$/.test(workerBuild) || !/^[a-zA-Z0-9._+-]{1,80}$/.test(cli) || destino.protocol !== "https:" || !browser || !process.env.AUTOMATIZACAO_BROWSER_MCP_URL) throw new Error("CONFIGURACAO_V2");
-  const executable = process.env.CODEX_CLI_PATH || "codex";
-  const env = ambienteWorkerCodex();
-  const versao = await executarCodexCli({ executable, args: ["--version"], cwd: tmpdir(), env, timeoutMs: 10_000 });
-  if (versao.stdout.trim().split(/\s+/).at(-1) !== cli) throw new Error("VERSAO_CLI");
-  const ajuda = await executarCodexCli({ executable, args: ["exec", "--help"], cwd: tmpdir(), env, timeoutMs: 10_000 });
-  if (["--json", "--output-schema", "--output-last-message", "--ephemeral", "--ignore-user-config"].some(flag => !ajuda.stdout.includes(flag))) throw new Error("CAPACIDADES_CLI");
-  const login = await executarCodexCli({ executable, args: ["login", "status"], cwd: tmpdir(), env, timeoutMs: 10_000 });
-  if (!/logged in using chatgpt/i.test(`${login.stdout}\n${login.stderr}`)) throw new Error("AUTH_CHATGPT");
-  const cliente = criarClienteFilaWorker({ destino, token, registrarFalha: evento => console.error(evento) });
-  const api: ApiWorkerV2 = (corpo, timeout) => cliente(corpo, timeout);
   while (!parar.signal.aborted && (opcoesConsumidor.maxFasesPorProcesso === null || fasesProcessadas < opcoesConsumidor.maxFasesPorProcesso)) {
     try {
       const iniciadaEm = performance.now();
@@ -87,7 +78,10 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  console.error("V2 não iniciou. Confira a configuração do worker, modo exclusivo, build, CLI ChatGPT e MCP persistente.");
+main().catch((erro: unknown) => {
+  if (parar.signal.aborted) return;
+  console.error(JSON.stringify({ etapa: "V2_CONFIGURACAO_INVALIDA",
+    codigo: erro instanceof ErroInicializacaoWorkerV2 ? erro.codigo : "INICIALIZACAO",
+    motivo: erro instanceof ErroInicializacaoWorkerV2 ? erro.message : "V2 não iniciou. Confira a instalação e os requisitos; detalhes privados omitidos." }));
   process.exitCode = 1;
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { anunciosHabilitadosV2, anunciosPendentesV2, checkpointV2Schema, faseExecucaoV2, jsonSchemaRespostaFaseV2, operacaoWorkerV2Schema, respostaFaseV2Schema, tamanhoPersistenciaCheckpointV2, validarConclusaoFaseV2, validarTransicaoCheckpointV2, verificarPrazoEscritaV2 } from "../src/lib/automatizacao/protocolo-v2";
+import { anunciosHabilitadosV2, anunciosPendentesV2, checkpointV2Schema, faseExecucaoV2, jsonSchemaRespostaFaseV2, operacaoWorkerV2Schema, respostaConfiguracaoV2Schema, respostaFaseV2Schema, tamanhoPersistenciaCheckpointV2, validarConclusaoFaseV2, validarTransicaoCheckpointV2, verificarPrazoEscritaV2 } from "../src/lib/automatizacao/protocolo-v2";
 import { agoraV2, checkpointTesteV2, confirmarTesteV2 } from "./helpers/automatizacao-v2";
 import { checkpointComOrcamentoJsonbV2, checkpointGrandeV2 } from "./helpers/checkpoint-v2-grande";
 import { tamanhoCheckpointJsonbV2 } from "../src/lib/automatizacao/tamanho-checkpoint-v2";
@@ -9,6 +9,19 @@ test("V2 exige protocolo, capacidade e auditoria explícitos; não interpreta wi
   assert.equal(operacaoWorkerV2Schema.safeParse({ acao: "reservar" }).success, false);
   assert.equal(operacaoWorkerV2Schema.safeParse({ acao: "reservar", protocolo: 2, capacidades: ["ofertas-shopee.etapas.v1"], workerBuild: "abc123", cli: "1.0.0" }).success, true);
   assert.equal(checkpointV2Schema.safeParse({ ...checkpointTesteV2(), elementoDOM: "e12" }).success, false);
+});
+
+test("preflight exige protocolo V2 e resposta mínima sem dados da execução", () => {
+  const entrada = { acao: "validar", protocolo: 2 };
+  assert.deepEqual(operacaoWorkerV2Schema.parse(entrada), entrada);
+  for (const invalida of [{ acao: "validar" }, { ...entrada, protocolo: 1 }, { ...entrada, aplicativoId: "outro" }, { ...entrada, reserva: "arbitraria" }]) {
+    assert.equal(operacaoWorkerV2Schema.safeParse(invalida).success, false);
+  }
+  for (const modo of ["V1", "V2"]) for (const estado of ["LIVRE", "OCUPADO", "QUARENTENA"]) {
+    assert.deepEqual(respostaConfiguracaoV2Schema.parse({ protocolo: 2, ok: true, modo, estado }), { ok: true, protocolo: 2, modo, estado });
+  }
+  assert.equal(respostaConfiguracaoV2Schema.safeParse({ ok: true, protocolo: 2, modo: "V2", estado: "LIVRE", execucaoId: "privado" }).success, false);
+  assert.equal(respostaConfiguracaoV2Schema.safeParse({ ok: true, protocolo: 2, modo: "V3", estado: "LIVRE" }).success, false);
 });
 
 test("contrato distingue capacidade, cobertura e anúncios habilitados; zero não conclui", () => {

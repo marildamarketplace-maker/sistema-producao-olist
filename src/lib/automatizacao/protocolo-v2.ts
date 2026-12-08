@@ -161,6 +161,10 @@ export const trabalhoV2Schema = z.object({
 }).strict();
 export type TrabalhoV2 = z.infer<typeof trabalhoV2Schema>;
 export const respostaReservaV2Schema = z.object({ trabalho: trabalhoV2Schema.nullable(), aguardarMs: z.number().int().min(0).max(60_000) }).strict();
+export const respostaConfiguracaoV2Schema = z.object({
+  ok: z.literal(true), protocolo: z.literal(2), modo: z.enum(["V1", "V2"]), estado: z.enum(["LIVRE", "OCUPADO", "QUARENTENA"]),
+}).strict();
+export type RespostaConfiguracaoV2 = z.infer<typeof respostaConfiguracaoV2Schema>;
 
 const posse = { protocolo: z.literal(2), reserva: z.uuid() };
 const cas = { ...posse, revisaoEsperada: z.number().int().nonnegative() };
@@ -174,6 +178,7 @@ export const processoNaoIniciadoV2Schema = z.object({ tipo: z.literal("processo_
 export type ProvaProcessoNaoIniciadoV2 = z.infer<typeof processoNaoIniciadoV2Schema>;
 export const eventoV2Schema = z.union([eventoFerramentaV2Schema, z.object({ tipo: z.literal("fase_preparada"), fase: faseV2Schema, hashPromptFase: z.string().regex(/^[a-f0-9]{64}$/) }).strict(), processoNaoIniciadoV2Schema]);
 export const operacaoWorkerV2Schema = z.discriminatedUnion("acao", [
+  z.object({ protocolo: z.literal(2), acao: z.literal("validar") }).strict(),
   z.object({ protocolo: z.literal(2), acao: z.literal("reservar"), capacidades: z.tuple([z.literal(CAPACIDADE_WORKER_V2)]), workerBuild: versaoSegura, cli: versaoSegura }).strict(),
   z.object({ ...posse, acao: z.literal("renovar") }).strict(),
   z.object({ ...cas, acao: z.literal("intencao"), idOperacao: z.uuid(), tipo: z.enum(["CRIAR_OFERTA", "PREENCHER_LOTE"]), recurso: recursoOperacaoV2Schema }).strict(),

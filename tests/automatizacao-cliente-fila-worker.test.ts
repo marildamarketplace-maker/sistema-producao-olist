@@ -47,8 +47,8 @@ test("renovação recusada preserva perda de reserva e identifica 401, 403 e 409
   }
 });
 
-test("falhas HTTP de reserva/finalização lançam erro seguro sem repetir chamadas", async () => {
-  for (const acao of ["reservar", "finalizar"]) {
+test("falhas HTTP de validação/reserva/finalização lançam erro seguro sem repetir chamadas", async () => {
+  for (const acao of ["validar", "reservar", "finalizar"]) {
     for (const status of [401, 403, 429, 500, 502, 503]) {
       let chamadas = 0;
       const { api, logs } = cliente(async () => {
@@ -59,6 +59,7 @@ test("falhas HTTP de reserva/finalização lançam erro seguro sem repetir chama
       assert.equal(chamadas, 1);
       assert.equal(logs.length, 1);
       const evento = JSON.parse(logs[0]);
+      assert.equal(evento.acao, acao);
       assert.equal(evento.statusHttp, status);
       assert.equal(evento.requisicaoId, undefined);
       assert.doesNotMatch(logs[0], /SECRET_TEST|Erro privado/);

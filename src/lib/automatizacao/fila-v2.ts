@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { comporIntervencao, nomeHabilidadeIntervencao } from "./intervencao-compartilhada";
-import { colocarEmQuarentena, ConflitoAutomatizacao, travarAplicativoBrowser } from "./recurso-browser";
+import { colocarEmQuarentena, ConflitoAutomatizacao, lerRecursoBrowser, travarAplicativoBrowser } from "./recurso-browser";
 import { prazoReservaMs } from "./renovacao";
 import { notificarFimV2 } from "./notificacao-v2";
 import { tamanhoCheckpointJsonbV2 } from "./tamanho-checkpoint-v2";
@@ -13,7 +13,7 @@ import {
   operacaoIncertaV2Schema, type CheckpointV2, type OperacaoWorkerV2,
   eventoV2Schema, faseV2Schema,
   anunciosHabilitadosV2, anunciosPendentesV2, anunciosAlteradosV2, faseExecucaoV2,
-  tamanhoPersistenciaCheckpointV2,
+  tamanhoPersistenciaCheckpointV2, respostaConfiguracaoV2Schema, type RespostaConfiguracaoV2,
 } from "./protocolo-v2";
 
 type Tx = Prisma.TransactionClient;
@@ -63,7 +63,23 @@ export async function limparEventosV2(aplicativoId: string, db: Pick<PrismaClien
   )`;
 }
 
+type ValidacaoV2 = Extract<OperacaoWorkerV2, { acao: "validar" }>;
+type MutacaoV2 = Exclude<OperacaoWorkerV2, ValidacaoV2>;
+type RespostaMutacaoFilaV2 = Awaited<ReturnType<typeof operarMutacaoFilaV2>>;
+
+export function operarFilaV2(escopo: Escopo, op: ValidacaoV2, db?: PrismaClient): Promise<RespostaConfiguracaoV2>;
+export function operarFilaV2(escopo: Escopo, op: MutacaoV2, db?: PrismaClient): Promise<RespostaMutacaoFilaV2>;
+export function operarFilaV2(escopo: Escopo, op: OperacaoWorkerV2, db?: PrismaClient): Promise<RespostaConfiguracaoV2 | RespostaMutacaoFilaV2>;
 export async function operarFilaV2(escopo: Escopo, op: OperacaoWorkerV2, db: PrismaClient = prisma) {
+  // Preflight autenticado: não reserva tarefas, adquire locks nem altera leases.
+  if (op.acao === "validar") {
+    const { modo, estado } = await lerRecursoBrowser(escopo.aplicativoId, db);
+    return respostaConfiguracaoV2Schema.parse({ ok: true, protocolo: 2, modo, estado });
+  }
+  return operarMutacaoFilaV2(escopo, op, db);
+}
+
+async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClient) {
   return db.$transaction(async (tx) => {
     await travarAplicativoBrowser(tx, escopo.aplicativoId);
     const recurso = await tx.recursoBrowserAutomatizacao.findUnique({ where: { aplicativoId: escopo.aplicativoId } });
