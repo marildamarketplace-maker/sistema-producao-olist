@@ -16,10 +16,12 @@ Consultar também a [validação local e suas limitações](automatizacao-worker
 | Contrato | Prompt monolítico legado | Protocolo 2 e checkpoints versionados |
 | Rotinas existentes | Permanecem V1 | Exige seleção explícita no formulário |
 
-O iniciador `iniciar-worker.sh` mantém V1 por padrão. Para selecionar o consumidor
-V2 nesse iniciador, configure `AUTOMATIZACAO_WORKER_MOTOR=V2`; isso substitui
-somente o processo de rotinas, preservando a configuração do worker de trabalhos
-IA. Um valor diferente de `V1` ou `V2` falha antes de iniciar os consumidores.
+O iniciador `iniciar-worker.sh` mantém V1 por padrão. Use `iniciar-worker-v2.sh`
+para selecionar V2 explicitamente, sem editar o arquivo da V1. O iniciador
+compartilhado também respeita `AUTOMATIZACAO_WORKER_MOTOR=V2` quando não recebe uma
+seleção explícita. Isso substitui somente o processo de rotinas, preservando a
+configuração do worker de trabalhos IA. Um valor diferente de `V1` ou `V2` falha
+antes de iniciar os consumidores. Não inicie os dois motores no mesmo perfil.
 
 A escolha do motor fica registrada em cada execução. Alterar a rotina afeta novas
 ocorrências; não converte tarefas pendentes, tentativas nem checkpoints. O servidor
@@ -186,26 +188,58 @@ aplicar o backend compatível e a migration revisada.
    copiar ou gerar outro token. Reutilizar também a autenticação ChatGPT do CLI e
    o navegador persistente local.
 
-O serviço carrega `worker.env` e, se existir, `worker-v2.env` depois dele para
-overrides locais. Build e versão exata do CLI continuam requisitos independentes
-da credencial. Configuração não secreta necessária no ambiente do processo:
+O V2 carrega automaticamente `~/.config/meury-worker/worker.env` e, se existir,
+`worker-v2.env`. A precedência é ambiente do processo > arquivo V2 > arquivo V1.
+O serviço e o iniciador de terminal carregam ambos os arquivos nessa ordem. Não
+use `node --env-file=worker.env` isoladamente quando quiser que o autocarregamento
+aplique overrides: os valores já presentes no processo têm precedência.
 
-```dotenv
-AUTOMATIZACAO_ERP_URL=https://sistema.meuryshop.com.br
-AUTOMATIZACAO_CODEX_VERSION=VERSAO_EXATA_INSTALADA
-AUTOMATIZACAO_WORKER_BUILD=COMMIT_DO_CHECKOUT
-AUTOMATIZACAO_BROWSER_ENABLED=true
-AUTOMATIZACAO_BROWSER_MCP_URL=http://127.0.0.1:8931/mcp
-AUTOMATIZACAO_WORKER_MOTOR=V2
-```
+Sem configuração adicional de token, build ou versão, o V2:
 
-No terminal, carregue o arquivo V1 já existente explicitamente:
+- Reutiliza `AUTOMATIZACAO_WORKER_TOKEN` e `AUTOMATIZACAO_ERP_URL` da V1.
+- Identifica o build pelo `git HEAD` do checkout e a versão pelo `codex --version`.
+  Pins explícitos continuam válidos; versão do CLI divergente impede a partida.
+- Usa `AUTOMATIZACAO_BROWSER_ENABLED=true` e MCP persistente em
+  `http://127.0.0.1:8931/mcp` quando ausentes. Valores explícitos inválidos não são
+  corrigidos silenciosamente. O serviço de navegador precisa estar ativo.
+- Preserva `CODEX_CLI_PATH`, `HOME` e `CODEX_HOME` da instalação existente; o login
+  ChatGPT deve pertencer ao usuário que executa o worker.
+
+No terminal da VM, após publicar o backend compatível e atualizar o checkout:
 
 ```bash
 cd ~/sistema-producao-olist
-node --env-file="$HOME/.config/meury-worker/worker.env" \
-  --import tsx scripts/automatizacao-worker-v2.ts
+bash iniciar-worker-v2.sh --validar
+bash iniciar-worker-v2.sh
 ```
+
+O iniciador prepara/atualiza a instalação como na V1. `--validar` executa somente
+o preflight, sem iniciar consumidores de rotinas ou IA. Para conferir um checkout
+já instalado, sem Git pull ou instalação de dependências, use
+`pnpm worker:automatizacao:v2:validar` ou
+`node --import tsx scripts/automatizacao-worker-v2.ts --validar`.
+
+Antes da primeira reserva, o preflight confere configuração, build, CLI e opções
+necessárias, login ChatGPT e a API autenticada (`acao: validar`). A API lê somente
+o recurso de navegador do aplicativo, sem reservar tarefas, alterar leases ou
+trocar o motor. Modo V1, ocupação ou quarentena exigem a ação indicada no log.
+Só depois confere handshake MCP, as ferramentas configuradas e a conexão com
+Chromium listando abas, sem navegar ou alterar páginas. Encerra apenas sua sessão
+MCP; o Chromium independente por CDP permanece aberto. As chamadas são limitadas,
+com timeout e limite de bytes; não é executado um prompt pago para testar o CLI.
+
+`V2_CONFIGURACAO_OK` identifica a configuração conferida. Em falha,
+`V2_CONFIGURACAO_INVALIDA` traz código e orientação fixos; respostas privadas,
+tokens, títulos/URLs das abas e stderr não entram no log. Um backend antigo sem a
+operação `validar` é incompatível e impede iniciar, antes de qualquer reserva.
+O preflight comprova os requisitos técnicos naquele instante, sem garantir login
+nos marketplaces, ausência de CAPTCHA ou sucesso comercial. A exclusividade e a
+posse continuam sendo verificadas atomicamente ao reservar uma fase.
+
+O custo adicional é uma leitura de até um recurso por inicialização e chamadas
+MCP locais limitadas (sem mídia e sem varredura de catálogo). Não há novo polling;
+a resposta remota inclui somente protocolo, modo e estado. Não foi medido tráfego
+real nem custo faturado da VM nesta alteração.
 
 Para separar a credencial no futuro, pode-se cadastrar uma entrada com
 `motores: ["V2"]` no servidor e definir `AUTOMATIZACAO_V2_WORKER_TOKEN` na VM.

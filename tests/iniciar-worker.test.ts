@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { readFileSync } from "node:fs";
-import { mkdtemp, mkdir, writeFile, readFile, rm, access, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm, access, realpath, stat, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -97,10 +97,30 @@ test("validar V2 executa somente a verificação sem iniciar o supervisor ou exi
   const f = await fixture(t);
   const r = f.run(false, { motorForcado: "V2", validar: true });
   assert.equal(r.status, 0, r.stderr + r.stdout);
-  assert.equal(await readFile(f.log, "utf8"), "npm cache verify\nnpm ci --include=dev\nnode\nnode\nv2-validar\n");
+  assert.equal(await readFile(f.log, "utf8"), "npm cache verify\nnpm ci --include=dev\nnode\nv2-validar\n");
   assert.deepEqual((await readFile(f.nodeArgs, "utf8")).trim().split("\n"), [
     `--env-file=${f.workerEnv}`, "--import", "tsx", "scripts/automatizacao-worker-v2.ts", "--validar",
   ]);
+});
+
+test("V2 sem evidências preserva os arquivos privados na execução e na validação", async t => {
+  const f = await fixture(t), override = join(f.root, "worker-v2.env");
+  const base = "AUTOMATIZACAO_WORKER_TOKEN=credencial-ficticia-privada\nTRABALHOS_IA_WORKER_TOKEN=ia-ficticio\n";
+  const propria = "AUTOMATIZACAO_V2_TAMANHO_LOTE=1\n";
+  await writeFile(f.workerEnv, base, { mode: 0o600 });
+  await chmod(f.workerEnv, 0o600);
+  await writeFile(override, propria, { mode: 0o600 });
+  for (const validar of [false, true]) {
+    const r = f.run(false, { motorForcado: "V2", validar, env: { NODE_ENV: "test", HOME: f.root } });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.doesNotMatch(r.stdout + r.stderr, /evidências|credencial-ficticia-privada|ia-ficticio/);
+    assert.equal(await readFile(f.workerEnv, "utf8"), base);
+    assert.equal(await readFile(override, "utf8"), propria);
+    assert.equal((await stat(f.workerEnv)).mode & 0o777, 0o600);
+    assert.equal((await stat(override)).mode & 0o777, 0o600);
+    await assert.rejects(access(join(f.root, ".local/share/meury-browser/artefatos")));
+  }
+  assert.equal(await readFile(f.log, "utf8"), "npm cache verify\nnpm ci --include=dev\nnode\nsupervisor\nnpm cache verify\nnpm ci --include=dev\nnode\nv2-validar\n");
 });
 
 test("motor inválido ou validação V1 não iniciam consumidores", async t => {

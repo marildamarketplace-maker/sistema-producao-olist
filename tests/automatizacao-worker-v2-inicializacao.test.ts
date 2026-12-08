@@ -58,7 +58,7 @@ test("V2 reaproveita V1 e identifica build/CLI antes de validar MCP/API sem rese
   assert.equal(r.cli, "0.123.0");
   assert.equal(r.executable, "codex");
   assert.deepEqual(r.opcoesConsumidor, { tamanhoLote: 5, maxFasesPorProcesso: null });
-  assert.deepEqual(f.chamadas, ["git", "--version", "exec --help", "login status", "mcp", "cliente"]);
+  assert.deepEqual(f.chamadas, ["git", "--version", "exec --help", "login status", "cliente", "mcp"]);
   assert.deepEqual(f.operacoes, [{ protocolo: 2, acao: "validar" }]);
   assert.ok(r.browser.argsCodex.some(v => v === 'mcp_servers.browser.url="http://127.0.0.1:8931/mcp"'));
   assert.equal(source.AUTOMATIZACAO_BROWSER_ENABLED, undefined);
@@ -113,7 +113,8 @@ test("erros Git, CLI, MCP e API têm código acionável sem propagar dados priva
     [{ criarApi: () => falhar }, "API"],
   ];
   for (const [overrides, codigo] of casos) await t.test(codigo, async () => {
-    const f = fixture(overrides); await erroEsperado(f.opcoes, codigo); assert.deepEqual(f.operacoes, []);
+    const f = fixture(overrides); await erroEsperado(f.opcoes, codigo);
+    assert.ok(f.operacoes.every(o => o.acao === "validar"));
   });
 });
 
@@ -142,16 +143,17 @@ test("modo V1, recurso ocupado/quarentena e backend incompatível impedem pronti
     const operacoes: OperacaoWorkerV2[] = [];
     const f = fixture({ criarApi: () => async corpo => { operacoes.push(corpo); return resposta; } });
     await erroEsperado(f.opcoes, codigo); assert.deepEqual(operacoes, [{ protocolo: 2, acao: "validar" }]);
+    assert.ok(!f.chamadas.includes("mcp"));
   });
 });
 
-test("sinal cancelado impede qualquer consulta e cancelamento após MCP impede API", async () => {
+test("sinal cancelado impede consultas e cancelamento após MCP impede prontidão", async () => {
   const fim = new AbortController(); fim.abort();
   const f = fixture({ signal: fim.signal });
   await assert.rejects(prepararWorkerV2(f.opcoes)); assert.deepEqual(f.chamadas, []);
   const proximo = new AbortController();
   const g = fixture({ signal: proximo.signal, validarMcp: async () => { proximo.abort(); } });
-  await assert.rejects(prepararWorkerV2(g.opcoes)); assert.ok(!g.chamadas.includes("cliente"));
+  await assert.rejects(prepararWorkerV2(g.opcoes)); assert.deepEqual(g.operacoes, [{ protocolo: 2, acao: "validar" }]);
 });
 
 test("arquivos privados seguem precedência processo > override V2 > base V1 sem executar conteúdo", async () => {

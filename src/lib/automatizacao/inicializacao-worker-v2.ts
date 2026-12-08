@@ -55,7 +55,9 @@ export async function carregarAmbienteWorkerV2(opcoes: {
       throw new ErroInicializacaoWorkerV2("CONFIG_ARQUIVO");
     }
   }
-  return { ...arquivos, ...Object.fromEntries(Object.entries(source).filter(([, valor]) => valor !== undefined)), NODE_ENV: source.NODE_ENV };
+  const nodeEnv = source.NODE_ENV ?? arquivos.NODE_ENV ?? "production";
+  if (nodeEnv !== "production" && nodeEnv !== "development" && nodeEnv !== "test") throw new ErroInicializacaoWorkerV2("CONFIG_ARQUIVO");
+  return { ...arquivos, ...Object.fromEntries(Object.entries(source).filter(([, valor]) => valor !== undefined)), NODE_ENV: nodeEnv };
 }
 
 const versaoSegura = /^[a-zA-Z0-9._+-]{1,80}$/;

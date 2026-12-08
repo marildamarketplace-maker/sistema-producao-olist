@@ -139,6 +139,7 @@ preparar_e_iniciar() {
     if (version < 22) throw new Error("Use Node.js 22 ou superior.");
     console.info("Dependências e processamento de imagens: OK.");
   '
+if [[ "$worker_motor" == V1 ]]; then
 # Não sobrescreve uma configuração existente, inclusive instalações personalizadas.
 artifacts_configurada=false
 while IFS= read -r linha || [[ -n "$linha" ]]; do
@@ -166,6 +167,7 @@ node "${worker_node_args[@]}" --input-type=module -e '
   await access(pasta, constants.R_OK | constants.W_OK | constants.X_OK);
   console.info("Pasta de evidências acessível: OK.");
 '
+fi
 if [[ "${validar_somente:-false}" == true ]]; then
   printf '\n[5/5] Conferindo a configuração V2 sem consumir tarefas...\n'
   node "${worker_node_args[@]}" --import tsx scripts/automatizacao-worker-v2.ts --validar
