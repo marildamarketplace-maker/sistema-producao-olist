@@ -12,5 +12,7 @@ export function autenticarWorker(request: Request, motor: "V1" | "V2") {
   if (!token?.startsWith("Bearer ") || token.length > 300) return null;
   const hash = createHash("sha256").update(token.slice(7)).digest();
   return credenciais.parse(JSON.parse(process.env.AUTOMATIZACAO_WORKERS ?? "[]"))
-    .find(({ tokenSha256, motores }) => motores.includes(motor) && timingSafeEqual(hash, Buffer.from(tokenSha256, "hex"))) ?? null;
+    // A credencial existente de rotinas V1 também autentica seu consumidor V2.
+    // Credenciais exclusivas V2 continuam sem acesso ao endpoint legado.
+    .find(({ tokenSha256, motores }) => (motores.includes(motor) || motor === "V2" && motores.includes("V1")) && timingSafeEqual(hash, Buffer.from(tokenSha256, "hex"))) ?? null;
 }

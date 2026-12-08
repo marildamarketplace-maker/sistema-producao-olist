@@ -10,7 +10,8 @@ User=operador
 WorkingDirectory=/home/operador/sistema-producao-olist
 Environment=HOME=/home/operador
 Environment=AUTOMATIZACAO_WORKER_MOTOR=V2
-EnvironmentFile=/home/operador/.config/meury-worker/worker-v2.env
+EnvironmentFile=/home/operador/.config/meury-worker/worker.env
+EnvironmentFile=-/home/operador/.config/meury-worker/worker-v2.env
 ExecStart=/usr/bin/node --import tsx scripts/automatizacao-worker-v2.ts
 Restart=on-failure
 RestartSec=30

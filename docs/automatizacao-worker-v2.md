@@ -174,22 +174,41 @@ aplicar o backend compatível e a migration revisada.
 
 1. Aplicar a migration aditiva do V2 pelo procedimento do projeto, publicar a API
    compatível e conferir que V1 continua executando seus trabalhos legados.
-2. Configurar no servidor uma credencial dedicada com `motores: ["V2"]` em
-   `AUTOMATIZACAO_WORKERS`. Credenciais sem essa capacidade continuam V1. Armazenar
-   somente o hash SHA-256 do token no servidor, conforme o mecanismo existente.
-3. Na VM, instalar o checkout com as dependências travadas e preparar um arquivo
-   privado `~/.config/meury-worker/worker-v2.env`, acessível somente ao operador.
-   Reutilizar a autenticação ChatGPT do CLI e o navegador persistente local.
+2. Reutilizar a credencial V1 já cadastrada em `AUTOMATIZACAO_WORKERS`, sem alterar
+   o valor da variável na Vercel. Entradas legadas sem `motores`, ou com `V1`, também
+   autenticam o endpoint V2 no mesmo aplicativo. Uma credencial exclusiva `V2`
+   continua sem autorizar o endpoint V1. A seleção do motor na rotina e no navegador
+   permanece obrigatória; autenticar o worker não converte trabalhos existentes.
+3. Na VM, instalar o checkout com as dependências travadas e reutilizar o arquivo
+   privado `~/.config/meury-worker/worker.env`, acessível somente ao operador.
+   O V2 usa `AUTOMATIZACAO_WORKER_TOKEN` existente; `AUTOMATIZACAO_V2_WORKER_TOKEN`
+   é um override opcional e tem precedência quando preenchido. Não é necessário
+   copiar ou gerar outro token. Reutilizar também a autenticação ChatGPT do CLI e
+   o navegador persistente local.
+
+O serviço carrega `worker.env` e, se existir, `worker-v2.env` depois dele para
+overrides locais. Build e versão exata do CLI continuam requisitos independentes
+da credencial. Configuração não secreta necessária no ambiente do processo:
 
 ```dotenv
 AUTOMATIZACAO_ERP_URL=https://sistema.meuryshop.com.br
-AUTOMATIZACAO_V2_WORKER_TOKEN=SUBSTITUIR_POR_TOKEN_DEDICADO
 AUTOMATIZACAO_CODEX_VERSION=VERSAO_EXATA_INSTALADA
 AUTOMATIZACAO_WORKER_BUILD=COMMIT_DO_CHECKOUT
 AUTOMATIZACAO_BROWSER_ENABLED=true
 AUTOMATIZACAO_BROWSER_MCP_URL=http://127.0.0.1:8931/mcp
 AUTOMATIZACAO_WORKER_MOTOR=V2
 ```
+
+No terminal, carregue o arquivo V1 já existente explicitamente:
+
+```bash
+cd ~/sistema-producao-olist
+node --env-file="$HOME/.config/meury-worker/worker.env" \
+  --import tsx scripts/automatizacao-worker-v2.ts
+```
+
+Para separar a credencial no futuro, pode-se cadastrar uma entrada com
+`motores: ["V2"]` no servidor e definir `AUTOMATIZACAO_V2_WORKER_TOKEN` na VM.
 
 4. Parar V1 no perfil compartilhado e confirmar que não há chamadas em andamento.
    Na interface, escolher o modo V2 e configurar explicitamente uma rotina Shopee

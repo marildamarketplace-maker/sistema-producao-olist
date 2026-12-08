@@ -592,14 +592,14 @@ test("V2: PostgreSQL isolado preserva V1, lease exclusiva, checkpoint CAS e linh
   });
 });
 
-test("credencial sem motores é V1; V2 exige autorização explícita e protocolo", async () => {
+test("credencial V1 autentica V2; credencial exclusiva V2 não autentica V1", async () => {
   const { autenticarWorker } = await import("../src/lib/automatizacao/autenticar-worker");
   const anterior = process.env.AUTOMATIZACAO_WORKERS;
   const token = "token-ficticio", credencial = { id: "test", aplicativoId: randomUUID(), tokenSha256: createHash("sha256").update(token).digest("hex") };
   try {
     const request = new Request("https://erp.test", { headers: { authorization: `Bearer ${token}` } });
     process.env.AUTOMATIZACAO_WORKERS = JSON.stringify([credencial]);
-    assert.ok(autenticarWorker(request, "V1")); assert.equal(autenticarWorker(request, "V2"), null);
+    assert.ok(autenticarWorker(request, "V1")); assert.ok(autenticarWorker(request, "V2"));
     process.env.AUTOMATIZACAO_WORKERS = JSON.stringify([{ ...credencial, motores: ["V2"] }]);
     assert.ok(autenticarWorker(request, "V2")); assert.equal(autenticarWorker(request, "V1"), null);
   } finally { if (anterior === undefined) delete process.env.AUTOMATIZACAO_WORKERS; else process.env.AUTOMATIZACAO_WORKERS = anterior; }

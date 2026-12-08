@@ -6,7 +6,7 @@ import { ambienteWorkerCodex } from "../src/lib/automatizacao/ambiente-worker-co
 import { configurarBrowserWorker } from "../src/lib/automatizacao/browser-worker";
 import { criarClienteFilaWorker } from "../src/lib/automatizacao/cliente-fila-worker";
 import { renovarEnquantoValida } from "../src/lib/automatizacao/renovacao";
-import { configurarConsumidorV2, consumirFaseWorkerV2, type ApiWorkerV2 } from "../src/lib/automatizacao/worker-v2";
+import { configurarConsumidorV2, consumirFaseWorkerV2, resolverTokenWorkerV2, type ApiWorkerV2 } from "../src/lib/automatizacao/worker-v2";
 import { CAPACIDADE_WORKER_V2, respostaReservaV2Schema } from "../src/lib/automatizacao/protocolo-v2";
 import { executarCodexCli } from "../src/services/image-analysis/executarCodexCli";
 
@@ -17,7 +17,7 @@ process.once("SIGTERM", () => parar.abort());
 async function main() {
   const opcoesConsumidor = configurarConsumidorV2();
   let fasesProcessadas = 0;
-  const token = process.env.AUTOMATIZACAO_V2_WORKER_TOKEN;
+  const token = resolverTokenWorkerV2();
   const workerBuild = process.env.AUTOMATIZACAO_WORKER_BUILD;
   const cli = process.env.AUTOMATIZACAO_CODEX_VERSION;
   const destino = new URL("/api/interno/automatizacao-v2", process.env.AUTOMATIZACAO_V2_ERP_URL || process.env.AUTOMATIZACAO_ERP_URL);
@@ -88,6 +88,6 @@ async function main() {
 }
 
 main().catch(() => {
-  console.error("V2 não iniciou. Confira credencial própria, modo exclusivo, build, CLI ChatGPT e MCP persistente.");
+  console.error("V2 não iniciou. Confira a configuração do worker, modo exclusivo, build, CLI ChatGPT e MCP persistente.");
   process.exitCode = 1;
 });

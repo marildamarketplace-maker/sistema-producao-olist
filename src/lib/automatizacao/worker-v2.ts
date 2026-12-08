@@ -19,6 +19,13 @@ type ExecutarFase = (opcoes: {
 
 class PrazoDespachoEsgotadoV2 extends Error {}
 
+export function resolverTokenWorkerV2(source: NodeJS.ProcessEnv = process.env) {
+  const proprio = source.AUTOMATIZACAO_V2_WORKER_TOKEN;
+  if (proprio?.trim()) return proprio;
+  const compartilhado = source.AUTOMATIZACAO_WORKER_TOKEN;
+  return compartilhado?.trim() ? compartilhado : undefined;
+}
+
 export function configurarConsumidorV2(source: NodeJS.ProcessEnv = process.env) {
   const inteiro = (valor: string | undefined, padrao: number | null, max: number) => {
     if (valor === undefined) return padrao;
