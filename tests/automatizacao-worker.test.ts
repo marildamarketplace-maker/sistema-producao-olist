@@ -24,6 +24,7 @@ test("worker rejeita reserva vencida e deduplica cada fechamento", async (t) => 
   const notificacoes: string[] = [];
   let compartilhadas: { versoes: { markdown: string }[] }[] = [];
   const tx = {
+    $executeRaw: async () => 0,
     $queryRaw: async (sql: TemplateStringsArray, ...valores: string[]) => {
       if (sql.join("").includes("JOIN")) {
         const [reserva, worker, app] = valores;

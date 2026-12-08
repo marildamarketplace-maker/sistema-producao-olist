@@ -37,7 +37,7 @@ export function criarClienteFilaWorker(opcoes: {
       const tipo = resposta?.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
       opcoes.registrarFalha(JSON.stringify({
         horario: new Date().toISOString(), etapa: "FALHA_API_FILA",
-        acao: ["reservar", "renovar", "finalizar"].includes(corpo.acao) ? corpo.acao : "desconhecida",
+        acao: ["reservar", "renovar", "finalizar", "intencao", "checkpoint", "eventos"].includes(corpo.acao) ? corpo.acao : "desconhecida",
         motivo, duracaoMs: Math.round(performance.now() - inicio),
         ...(resposta ? {
           statusHttp: resposta.status,

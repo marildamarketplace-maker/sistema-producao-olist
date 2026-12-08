@@ -76,6 +76,15 @@ test("JSON inválido registra status e formato sem copiar o corpo", async () => 
   assert.doesNotMatch(logs[0], /SECRET_TEST|<html>/);
 });
 
+test("ações V2 têm diagnóstico identificável sem expor checkpoint e eventos", async () => {
+  for (const acao of ["intencao", "checkpoint", "eventos"]) {
+    const { api, logs } = cliente(async () => new Response(segredo, { status: 409 }));
+    assert.equal(await api({ acao, checkpoint: segredo, eventos: [segredo] }), null);
+    assert.equal(JSON.parse(logs[0]).acao, acao);
+    assert.doesNotMatch(logs[0], /SECRET_TEST/);
+  }
+});
+
 test("transporte usa códigos permitidos sem copiar exceções e suas causas", async () => {
   for (const [code, motivo] of [
     ["ENOTFOUND", "DNS_INDISPONIVEL"], ["EAI_AGAIN", "DNS_INDISPONIVEL"],

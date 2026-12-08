@@ -27,6 +27,8 @@ model Aplicativo {
   workersIa IaWorker[]
   trabalhosIa IaTrabalho[]
   habilidadesAutomatizacao  HabilidadeAutomatizacao[]
+  recursoBrowserAutomatizacao RecursoBrowserAutomatizacao?
+  eventosAutomatizacaoV2 EventoAutomatizacaoV2[]
   baixasEstoqueOlist        BaixaEstoqueOlist[]
   buscasSku                 BuscaSku[]
   buscasSkuJobs             BuscaSkuJob[]
@@ -1312,6 +1314,8 @@ model RotinaAutomatizacao {
   arquivada    Boolean                 @default(false)
   horarios     Json
   cursor       DateTime                @default(now()) @db.Timestamptz(6)
+  motor        String                  @default("V1")
+  fluxo        String?
   disparos     DisparoAutomatizacao[]
   execucoes    ExecucaoAutomatizacao?
   habilidade   HabilidadeAutomatizacao @relation(fields: [aplicativoId, habilidadeId], references: [aplicativoId, id])
@@ -1346,16 +1350,72 @@ model ExecucaoAutomatizacao {
   worker       String?
   tentativa    Int                           @default(0)
   rodada       Int                           @default(1)
+  motor        String                        @default("V1")
+  fluxo        String?
+  checkpointV2 Json?
+  resumoV2     Json?
+  versoesV2    Json?
+  intencaoV2   Json?
+  revisaoCheckpoint Int                      @default(0)
+  falhasV2     Int                           @default(0)
+  semProgressoV2 Int                         @default(0)
+  fasesV2      Int                           @default(0)
+  iniciadaV2   DateTime?                     @db.Timestamptz(6)
+  hashInicioV2 String?
+  geracao      Int                           @default(0)
+  origemId     String?                       @unique @db.Uuid
+  substituidaPorId String?                    @db.Uuid
   rotina       RotinaAutomatizacao           @relation(fields: [aplicativoId, rotinaId], references: [aplicativoId, id])
   versao       VersaoHabilidadeAutomatizacao @relation(fields: [aplicativoId, versaoId], references: [aplicativoId, id])
   tentativas   TentativaAutomatizacao[]
+  origem ExecucaoAutomatizacao? @relation("OrigemExecucao", fields: [aplicativoId, origemId], references: [aplicativoId, id], onDelete: NoAction, onUpdate: NoAction, map: "automatizacao_origem_fk")
+  sucessoras ExecucaoAutomatizacao[] @relation("OrigemExecucao")
+  substituidaPor ExecucaoAutomatizacao? @relation("SubstituicaoExecucao", fields: [aplicativoId, substituidaPorId], references: [aplicativoId, id], onDelete: NoAction, onUpdate: NoAction, map: "automatizacao_sucessora_fk")
+  substitui ExecucaoAutomatizacao[] @relation("SubstituicaoExecucao")
+  recursosBrowser RecursoBrowserAutomatizacao[]
+  eventosV2 EventoAutomatizacaoV2[]
 
-  @@unique([aplicativoId, rotinaId, previstoEm])
-  @@unique([aplicativoId, rotinaId], map: "automatizacao_rotina_bloqueada", where: raw("(tipo <> 'TESTE_ROTINA'::text AND status NOT IN ('CONCLUIDA'::text, 'FALHA_FINAL'::text))"))
+  @@unique([aplicativoId, rotinaId, previstoEm, geracao], map: "automatizacao_execucao_ocorrencia_geracao_key")
+  @@unique([aplicativoId, id], map: "automatizacao_execucao_app_id")
+  @@unique([aplicativoId, rotinaId], map: "automatizacao_rotina_bloqueada", where: raw("(tipo <> 'TESTE_ROTINA'::text AND status NOT IN ('CONCLUIDA'::text, 'FALHA_FINAL'::text, 'BLOQUEADA'::text, 'SUBSTITUIDA'::text))"))
   @@unique([aplicativoId, rotinaId], map: "automatizacao_teste_em_aberto", where: raw("((tipo = 'TESTE_ROTINA'::text) AND (status <> ALL (ARRAY['CONCLUIDA'::text, 'FALHA_FINAL'::text])))"))
   @@index([aplicativoId, previstoEm])
   @@index([aplicativoId, tipo, status, disponivelEm])
   @@map("automatizacao_execucao")
+}
+
+model RecursoBrowserAutomatizacao {
+  aplicativoId String @id @db.Uuid
+  modo String @default("V1")
+  estado String @default("LIVRE")
+  revisao Int @default(0)
+  execucaoId String? @db.Uuid
+  reserva String? @db.Uuid
+  worker String?
+  reservaAte DateTime? @db.Timestamptz(6)
+  motivo String?
+  atualizadoEm DateTime @default(now()) @db.Timestamptz(6)
+  aplicativo Aplicativo @relation(fields: [aplicativoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  execucao ExecucaoAutomatizacao? @relation(fields: [aplicativoId, execucaoId], references: [aplicativoId, id], onDelete: NoAction, onUpdate: NoAction)
+  @@map("automatizacao_recurso_browser")
+}
+
+model EventoAutomatizacaoV2 {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  aplicativoId String @db.Uuid
+  execucaoId String @db.Uuid
+  reserva String? @db.Uuid
+  tipo String
+  idOperacao String?
+  dados Json
+  criadoEm DateTime @default(now()) @db.Timestamptz(6)
+  aplicativo Aplicativo @relation(fields: [aplicativoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  execucao ExecucaoAutomatizacao @relation(fields: [aplicativoId, execucaoId], references: [aplicativoId, id], onDelete: NoAction, onUpdate: NoAction)
+  @@unique([execucaoId, idOperacao])
+  @@index([aplicativoId, execucaoId, criadoEm, id], map: "automatizacao_evento_v2_pagina")
+  @@index([aplicativoId, criadoEm, id], map: "automatizacao_evento_v2_retencao")
+  @@index([reserva, tipo], map: "automatizacao_evento_v2_reserva")
+  @@map("automatizacao_evento_v2")
 }
 
 model TentativaAutomatizacao {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { dataHistorico, HistoricoExecucao, type ExecucaoHistorico } from "../src/components/automatizacao/historico-execucao";
+import { dataHistorico, detalhesEventoPermitidos, HistoricoExecucao, type ExecucaoHistorico } from "../src/components/automatizacao/historico-execucao";
 
 const item: ExecucaoHistorico = {
   id: "execucao", status: "FALHA_FINAL", tipo: "EXECUTAR_PROMPT", previstoEm: "2026-11-11T12:00:00Z",
@@ -13,7 +13,7 @@ const item: ExecucaoHistorico = {
   }],
 };
 const renderizar = (podeIntervir = false, ocupado = false, execucao = item) => renderToStaticMarkup(React.createElement(HistoricoExecucao, {
-  item: execucao, podeIntervir, ocupado, onRetentar: () => {},
+  item: execucao, podeIntervir, ocupado, onRetentar: () => {}, onAplicarAtual: () => {},
 }));
 
 test("organiza horários, resultado e notificações sem interpretar HTML do resultado", () => {
@@ -21,16 +21,18 @@ test("organiza horários, resultado e notificações sem interpretar HTML do res
   for (const texto of ["Horário previsto", "09:00", "Encerramento", "09:02", "Mais recente", "Resultado da tentativa", "Falha no envio"]) assert.ok(html.includes(texto), texto);
   assert.ok(html.includes("&lt;script&gt;"));
   assert.ok(!html.includes("<script>"));
-  assert.ok(!html.includes("Retentar execução"));
+  assert.ok(!html.includes("Retomar execução original"));
+  assert.ok(!html.includes("Aplicar versão atual e continuar"));
   assert.ok(!html.includes("Reenviar aviso"));
 });
 
 test("preserva permissão, bloqueio durante operações e restrição de retentativa em testes", () => {
   const html = renderizar(true, true);
-  assert.match(html, /disabled="">Retentar execução/);
+  assert.match(html, /disabled="">Retomar execução original/);
+  assert.match(html, /disabled="">Aplicar versão atual e continuar/);
   assert.match(html, /disabled="">Reenviar aviso 1/);
-  assert.ok(!renderizar(true, false, { ...item, tipo: "TESTE_ROTINA" }).includes("Retentar execução"));
-  assert.ok(!renderizar(true, false, { ...item, status: "CONCLUIDA" }).includes("Retentar execução"));
+  assert.ok(!renderizar(true, false, { ...item, tipo: "TESTE_ROTINA" }).includes("Retomar execução original"));
+  assert.ok(!renderizar(true, false, { ...item, status: "CONCLUIDA" }).includes("Retomar execução original"));
 });
 
 test("execução sem tentativa e dados desconhecidos continuam legíveis", () => {
@@ -57,8 +59,54 @@ test("bloqueio tem aviso e retomada respeita permissão e operação em andament
   const html = renderizar(true, false, bloqueada);
   assert.match(html, /Intervenção necessária/);
   assert.match(html, /bg-amber-50/);
-  assert.match(html, /Retomar após intervenção/);
+  assert.match(html, /Retomar execução original/);
+  assert.match(html, /Bloqueios exigem intervenção/);
   assert.doesNotMatch(html, /Falha final/);
-  assert.doesNotMatch(renderizar(false, false, bloqueada), /Retomar após intervenção/);
-  assert.match(renderizar(true, true, bloqueada), /disabled="">Retomar após intervenção/);
+  assert.doesNotMatch(renderizar(false, false, bloqueada), /Retomar execução original/);
+  assert.match(renderizar(true, true, bloqueada), /disabled="">Retomar execução original/);
+});
+
+test("V2 exibe resumo estruturado e diferencia ausência de progresso de zero", () => {
+  const v2: ExecucaoHistorico = { ...item, motor: "V2", protocolo: 2, revisaoCheckpoint: 4,
+    resumoV2: { fase: "PREENCHER", capacidade: 20, habilitados: 8, candidatos: 20,
+      ultimaEvolucaoEm: "2026-12-04T12:00:00Z", ofertaId: "532821110370476", pendencia: "Conferir variantes", revisao: 4 } };
+  const html = renderizar(true, false, v2);
+  for (const texto of ["Protocolo 2", "Preencher e habilitar produtos", "8 de 20", "Último avanço confirmado", "532821110370476", "Conferir variantes"]) assert.ok(html.includes(texto), texto);
+  assert.match(renderizar(false, false, { ...v2, resumoV2: null }), /Quantidades permanecem desconhecidas/);
+});
+
+test("execução substituída mostra vínculo e não oferece nenhuma retomada", () => {
+  const html = renderizar(true, false, { ...item, status: "SUBSTITUIDA", substituidaPorId: "sucessora" });
+  assert.match(html, /Substituída por nova execução/);
+  assert.match(html, /sucessora/);
+  assert.doesNotMatch(html, /Retomar execução original|Aplicar versão atual e continuar/);
+  assert.doesNotMatch(renderizar(true, false, { ...item, substituidaPorId: "sucessora" }), /Retomar execução original|Aplicar versão atual e continuar/);
+});
+
+test("quarentena exige conferir o navegador e não habilita retomada", () => {
+  const html = renderizar(true, false, { ...item, status: "QUARENTENA" });
+  assert.match(html, /Navegador em quarentena/);
+  assert.match(html, /O tempo limite não comprova/);
+  assert.match(html, /Conferir recurso do navegador/);
+  assert.doesNotMatch(html, /Retomar execução original|Aplicar versão atual e continuar/);
+  assert.doesNotMatch(renderizar(false, false, { ...item, status: "QUARENTENA" }), /Conferir recurso do navegador/);
+});
+
+test("total de tentativas considera as anteriores à página recebida", () => {
+  const html = renderizar(false, false, { ...item, totalTentativas: 23,
+    tentativas: Array.from({ length: 10 }, (_, indice) => ({ ...item.tentativas[0], id: `tentativa-${23 - indice}` })) });
+  assert.match(html, /WhatsApp \(23\)/);
+  assert.match(html, /Tentativa 23/);
+  assert.match(html, /Tentativa 14/);
+  assert.doesNotMatch(html, /Tentativa 1</);
+});
+
+test("eventos só exibem metadados escalares permitidos e limitados", () => {
+  const campos = detalhesEventoPermitidos({ ferramenta: "browser_click", duracaoMs: 15, motivo: "x".repeat(400),
+    headers: { Authorization: "segredo" }, prompt: "segredo", fase: { valor: "injetado" }, revisao: Infinity });
+  assert.deepEqual(campos.map((campo) => campo.nome), ["Motivo", "Duração (ms)", "Ferramenta"]);
+  assert.equal(String(campos[0].valor).length, 240);
+  assert.doesNotMatch(JSON.stringify(campos), /segredo|injetado/);
+  assert.deepEqual(detalhesEventoPermitidos(null), []);
+  assert.deepEqual(detalhesEventoPermitidos(["segredo"]), []);
 });

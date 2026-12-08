@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { Feedback, painel, secundario, TelaAutomatizacao, useAutomatizacaoApi } from "@/components/automatizacao/compartilhado";
 
-import { dataHistorico, HistoricoExecucao, statusLabel, statusWhatsApp, type ExecucaoHistorico } from "@/components/automatizacao/historico-execucao";
+import { dataHistorico, HistoricoExecucao, statusLabel, statusWhatsApp, type EventosHistorico, type ExecucaoHistorico, type TentativasHistorico } from "@/components/automatizacao/historico-execucao";
 
 type Historico = {
   execucoes: ExecucaoHistorico[];
@@ -78,13 +78,17 @@ function HistoricoConteudo({ rotinaId, habilidadeId, mudarEscopo }: {
     return () => { ativa = false; };
   }, [api]);
 
-  async function retentar(id: string, reenviar = false) {
+  async function retentar(id: string, acao: "retomar" | "aplicar_atual" | "reenviar" = "retomar") {
     setSalvando(true);
     setSucesso("");
     setErro("");
     try {
-      await api(`historico?id=${id}${reenviar ? "&acao=reenviar" : ""}`, "POST");
-      setSucesso(reenviar ? "Notificação reenfileirada." : "Execução reenfileirada.");
+      const resposta = await api<{ situacao?: string }>(`historico?id=${encodeURIComponent(id)}&acao=${acao}`, "POST");
+      setSucesso(acao === "reenviar" ? "Notificação reenfileirada."
+        : acao === "aplicar_atual" ? resposta.situacao === "EXISTENTE"
+          ? "A continuação com a versão atual já existe. Acompanhe a execução vinculada."
+          : "Continuação com a versão atual enfileirada. O motor original foi preservado."
+        : "Execução original reenfileirada, preservando o motor e a versão da tarefa.");
       await carregar();
     } catch (error) { setErro((error as Error).message); }
     finally { setSalvando(false); }
@@ -107,7 +111,7 @@ function HistoricoConteudo({ rotinaId, habilidadeId, mudarEscopo }: {
           <option value="">Todas</option>{rotinas.map((rotina) => <option key={rotina.id} value={rotina.id}>{rotina.nome}</option>)}
         </select></label>
         <label className="text-sm">Situação<select className="input mt-1 min-h-11 w-full" value={status} onChange={(e) => { setStatus(e.target.value); setPagina(0); }}>
-          <option value="">Todas</option>{["PENDENTE", "EM_EXECUCAO", "AGUARDANDO_RETRY", "CONCLUIDA", "FALHA_FINAL", "BLOQUEADA"].map((value) => <option key={value} value={value}>{statusLabel[value]}</option>)}
+          <option value="">Todas</option>{["PENDENTE", "EM_EXECUCAO", "AGUARDANDO_RETRY", "CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "QUARENTENA", "SUBSTITUIDA"].map((value) => <option key={value} value={value}>{statusLabel[value]}</option>)}
         </select></label>
         <label className="min-w-0 text-sm">Desde<input type="date" className="input mt-1 min-h-11 w-full" value={desde} onChange={(e) => { setDesde(e.target.value); setPagina(0); }} /></label>
         <label className="text-sm">WhatsApp<select className="input mt-1 min-h-11 w-full" value={whatsapp} onChange={(e) => { setWhatsapp(e.target.value); setPagina(0); }}>
@@ -127,7 +131,11 @@ function HistoricoConteudo({ rotinaId, habilidadeId, mudarEscopo }: {
       {!carregando && !erro && !historico.execucoes.length && <div className={`${painel} text-center`}>
         <p className="font-medium">Nenhuma execução encontrada</p><p className="text-sm text-slate-500">Ajuste os filtros ou atualize o histórico para consultar novos registros.</p>
       </div>}
-      {historico.execucoes.map((item) => <HistoricoExecucao key={item.id} item={item} podeIntervir={!!usuario?.podeIntervirAutomatizacao} ocupado={salvando || carregando} onRetentar={(id, reenviar) => void retentar(id, reenviar)} />)}
+      {historico.execucoes.map((item) => <HistoricoExecucao key={item.id} item={item} podeIntervir={!!usuario?.podeIntervirAutomatizacao} ocupado={salvando || carregando}
+        onRetentar={(id, reenviar) => void retentar(id, reenviar ? "reenviar" : "retomar")}
+        onAplicarAtual={(id) => void retentar(id, "aplicar_atual")}
+        onCarregarEventos={(id, paginaEventos) => api<EventosHistorico>(`eventos?id=${encodeURIComponent(id)}&pagina=${paginaEventos}`)}
+        onCarregarTentativas={(id, paginaTentativas) => api<TentativasHistorico>(`tentativas?id=${encodeURIComponent(id)}&pagina=${paginaTentativas}`)} />)}
     </section>
     {historico.disparos.length > 0 && <section className={painel} aria-labelledby="disparos-titulo">
       <div><h2 id="disparos-titulo" className="font-semibold">Disparos ignorados <span className="text-sm font-normal text-slate-500">({historico.disparos.length})</span></h2>

@@ -16,7 +16,7 @@ export async function agendarAutomatizacoes(data = new Date()) {
       const rotina = await tx.rotinaAutomatizacao.findUniqueOrThrow({
         where: { id: chave.id },
         select: {
-          id: true, aplicativoId: true, horarios: true, cursor: true,
+          id: true, aplicativoId: true, horarios: true, cursor: true, motor: true, fluxo: true,
           habilidade: { select: {
             versoes: { orderBy: { numero: "desc" }, take: 1, select: { id: true } },
           } },
@@ -29,12 +29,13 @@ export async function agendarAutomatizacoes(data = new Date()) {
       if (horarios.elegivel) {
         const previstoEm = horarios.elegivel;
         const bloqueio = await tx.execucaoAutomatizacao.findFirst({
-          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA"] } },
+          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA"] } },
           select: { status: true },
         });
         if (!bloqueio) {
           await tx.execucaoAutomatizacao.create({
-            data: { aplicativoId, rotinaId, previstoEm, versaoId: rotina.habilidade.versoes[0].id },
+            data: { aplicativoId, rotinaId, previstoEm, versaoId: rotina.habilidade.versoes[0].id,
+              motor: rotina.motor, fluxo: rotina.fluxo },
           });
         }
         disparos.push({ previstoEm, motivo: bloqueio ? "SOBREPOSICAO" : "ENFILEIRADO" });

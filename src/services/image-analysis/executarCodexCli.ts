@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 import { ImageAnalysisProviderError } from "@/services/image-analysis/ImageAnalysisProviderError";
 import { diagnosticarSaidaCodex, diagnosticoCodexSchema, type DiagnosticoCodex } from "./diagnosticoCodexCli";
+import { criarObservadorSeguroCodex, type EventoSeguroCodex } from "./eventosSegurosCodexCli";
+
+export type { EventoSeguroCodex } from "./eventosSegurosCodexCli";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 
@@ -45,6 +48,16 @@ export function classificarFalhaCodexCli(message: string) {
   return erroCodexCli("PROVIDER_TEMPORARY_ERROR", "O Codex CLI não concluiu a análise; o job seguirá o backoff do worker.", true, diagnosticarSaidaCodex(message));
 }
 
+export function falhaInicializacaoCodexCli(error: NodeJS.ErrnoException, indicios: { spawnConfirmado: boolean; pid: number | undefined }) {
+  const antesDoDespacho = !indicios.spawnConfirmado && indicios.pid === undefined;
+  const temporaria = antesDoDespacho && ["EAGAIN", "ENOMEM"].includes(error.code ?? "");
+  return erroCodexCli(temporaria ? "PROVIDER_TEMPORARY_ERROR" : "CONFIGURATION_ERROR",
+    "Não foi possível executar o Codex CLI. Confira a instalação, permissões e CODEX_CLI_PATH.", temporaria, {
+      motivo: error.code === "ENOENT" ? "EXECUTAVEL_AUSENTE" : error.code === "EACCES" ? "PERMISSAO_NEGADA" : "INICIALIZACAO_FALHOU",
+      ...(antesDoDespacho ? { processoIniciado: false } : {}),
+    });
+}
+
 export function executarCodexCli(options: {
   executable: string;
   args: string[];
@@ -53,6 +66,8 @@ export function executarCodexCli(options: {
   stdin?: string;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
+  // Opcional: os consumidores legados conservam exatamente seu contrato.
+  onEvento?: (evento: EventoSeguroCodex) => void;
 }): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== "win32";
@@ -68,6 +83,9 @@ export function executarCodexCli(options: {
     let stderr = "";
     let outputBytes = 0;
     let failure: ImageAnalysisProviderError | undefined;
+    let spawnConfirmado = false;
+    child.once("spawn", () => { spawnConfirmado = true; });
+    const observador = options.onEvento ? criarObservadorSeguroCodex(options.onEvento) : undefined;
 
     const terminate = (error: ImageAnalysisProviderError) => {
       failure ??= error;
@@ -100,19 +118,27 @@ export function executarCodexCli(options: {
         terminate(erroCodexCli("INVALID_RESPONSE", "Saída do Codex CLI excedeu o limite de 2 MiB.", false, { motivo: "SAIDA_EXCESSIVA" }));
         return;
       }
-      if (stream === "stdout") stdout += chunk;
+      if (stream === "stdout") {
+        stdout += chunk;
+        try { observador?.escrever(chunk); }
+        catch { terminate(erroCodexCli("INVALID_RESPONSE", "Falha ao registrar o progresso seguro do Codex CLI.")); }
+      }
       else stderr += chunk;
     };
     child.stdout.on("data", (chunk: string) => collect(chunk, "stdout"));
     child.stderr.on("data", (chunk: string) => collect(chunk, "stderr"));
     child.once("error", (error: NodeJS.ErrnoException) => {
       limpar();
-      reject(erroCodexCli("CONFIGURATION_ERROR", "Não foi possível executar o Codex CLI. Confira a instalação, permissões e CODEX_CLI_PATH.", false, {
-        motivo: error.code === "ENOENT" ? "EXECUTAVEL_AUSENTE" : error.code === "EACCES" ? "PERMISSAO_NEGADA" : "INICIALIZACAO_FALHOU",
-      }));
+      const falha = falhaInicializacaoCodexCli(error, { spawnConfirmado, pid: child.pid });
+      if (spawnConfirmado || child.pid !== undefined) terminate(falha);
+      reject(falha);
     });
     child.once("close", (code, signal) => {
       limpar();
+      if (!failure) {
+        try { observador?.finalizar(); }
+        catch { failure = erroCodexCli("INVALID_RESPONSE", "Falha ao registrar o progresso seguro do Codex CLI."); }
+      }
       const error = failure ?? (code !== 0 ? classificarFalhaCodexCli(`${stderr}\n${stdout}`) : undefined);
       if (!error) { resolve({ stdout, stderr }); return; }
       const detalhe = diagnosticoCodexSchema.safeParse(error.details);

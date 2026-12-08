@@ -2,7 +2,26 @@ export const nomeHabilidadeIntervencao = "Compartilhada | CAPTCHA, autenticaçã
 export const inicioIntervencao = "<!-- automatizacao:intervencao-compartilhada:inicio -->";
 export const fimIntervencao = "<!-- automatizacao:intervencao-compartilhada:fim -->";
 
-export const habilidadeIntervencao = `# Tratamento compartilhado de CAPTCHA, autenticação e retomada
+const secaoDeteccao = "## Detectar e interromper somente o canal afetado";
+export const regraVerificacaoTrafegoShopee = `- Em domínio shopee.com.br ou subdomínio, o caminho /verify/traffic/error com a tela
+  “Página indisponível” indica impedimento de acesso/verificação de tráfego. Interrompa
+  o canal com concluida=false e bloqueada=true; preserve a aba. Não recarregue, não
+  submeta novamente, não crie/duplique ofertas e não espere até o timeout do executor.
+  Essa rota não comprova verificação expirada nem autoriza a exceção de F5. Não infira
+  CAPTCHA específico, IP bloqueado ou sessão inválida sem evidência. Não troque IP,
+  perfil ou mecanismo de acesso para contornar a verificação. Continue apenas canais
+  independentes. Registre etapa, campanha e progresso confirmado sem query da URL.
+- “Página indisponível” isolada, sem essa rota ou outro sinal inequívoco de bloqueio,
+  continua erro técnico: use concluida=false e bloqueada=false. Não a chame de CAPTCHA.
+`;
+
+export function incluirRegraVerificacaoTrafegoShopee(markdown: string) {
+  if (markdown.includes(regraVerificacaoTrafegoShopee)) return markdown;
+  if (!markdown.includes(secaoDeteccao)) throw new Error("Módulo compartilhado incompatível.");
+  return markdown.replace(secaoDeteccao, `${secaoDeteccao}\n${regraVerificacaoTrafegoShopee}`);
+}
+
+export const habilidadeIntervencao = incluirRegraVerificacaoTrafegoShopee(`# Tratamento compartilhado de CAPTCHA, autenticação e retomada
 
 Módulo auxiliar de todas as rotinas de navegador; não é uma rotina comercial independente.
 O tratamento de impedimentos aplica-se quando eles aparecem no fluxo original; as regras
@@ -87,7 +106,7 @@ Estas regras substituem instruções antigas de tentar resolver CAPTCHA automati
   item; só reenvie quando a ausência estiver comprovada. Se continuar ambígua, não reenvie.
 - Se o contexto anterior estiver incompleto, consulte a interface; não invente progresso.
   Preserve no novo relatório os itens ainda incertos para futuras retomadas.
-`;
+`);
 
 export function comporIntervencao(markdown: string, compartilhada = habilidadeIntervencao, anterior?: string | null) {
   // Remove somente a cópia distribuída pelo instalador, mantendo o restante da habilidade.

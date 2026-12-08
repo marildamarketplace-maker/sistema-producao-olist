@@ -8,9 +8,13 @@ import { botao, Feedback, painel, secundario, TelaAutomatizacao, useAutomatizaca
 
 const dias = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const horarioNovo = { dia: 1, hora: "08:00" };
-const vazio = { id: "", revisao: "", nome: "", habilidadeId: "", ativa: false, horarios: [horarioNovo] as HorarioRotina[] };
-type Rotina = typeof vazio & { arquivada: boolean };
+type Motor = "V1" | "V2";
+type Fluxo = "SHOPEE_OFERTA_RELAMPAGO" | null;
+type FormRotina = { id: string; revisao: string; nome: string; habilidadeId: string; ativa: boolean; horarios: HorarioRotina[]; motor: Motor; fluxo: Fluxo };
+const vazio: FormRotina = { id: "", revisao: "", nome: "", habilidadeId: "", ativa: false, horarios: [horarioNovo], motor: "V1", fluxo: null };
+type Rotina = Omit<FormRotina, "motor" | "fluxo"> & { motor?: Motor; fluxo?: Fluxo; arquivada: boolean };
 type Habilidade = { id: string; nome: string; arquivada: boolean };
+type RecursoBrowser = { modo: Motor; estado: "LIVRE" | "OCUPADO" | "QUARENTENA"; revisao: number; motivo: string | null; execucaoId: string | null };
 
 export default function RotinasPage() {
   return <TelaAutomatizacao titulo="Rotinas" descricao="Programe execuções semanais ou mensais no horário de São Paulo."><Rotinas /></TelaAutomatizacao>;
@@ -37,7 +41,7 @@ function Rotinas() {
   }, [api]);
   useEffect(() => { void carregar(); }, [carregar]);
 
-  async function alterar(method: string, rotina = form, ativa?: boolean) {
+  async function alterar(method: string, rotina: FormRotina | Rotina = form, ativa?: boolean) {
     setSalvando(true);
     setErro("");
     setSucesso("");
@@ -78,6 +82,7 @@ function Rotinas() {
 
   return <div className="space-y-4">
     <Feedback {...{ carregando, erro, sucesso }} />
+    <ModoNavegador />
     {usuario?.podeGerenciarRotinas && <form onSubmit={salvar} className={painel}>
       <h2 className="font-semibold">{form.id ? "Editar rotina" : "Nova rotina"}</h2>
       <fieldset disabled={salvando} className="min-w-0 space-y-4">
@@ -87,7 +92,20 @@ function Rotinas() {
             <option value="">Selecione</option>{habilidades.filter((item) => !item.arquivada).map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}
           </select></label>
         </div>
-        <p className="text-sm">Tipo: Executar prompt · Destino: WhatsApp configurado no aplicativo</p>
+        <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-4">
+          <label className="block text-sm">Motor da rotina<select className="input mt-1 min-h-11 w-full" value={form.motor} aria-describedby="motor-rotina-descricao" onChange={(e) => {
+            const motor = e.target.value === "V2" ? "V2" : "V1";
+            setForm({ ...form, motor, fluxo: motor === "V2" ? "SHOPEE_OFERTA_RELAMPAGO" : null });
+          }}>
+            <option value="V1">V1 · Execução atual por prompt</option>
+            <option value="V2">V2 · Ofertas relâmpago Shopee por etapas</option>
+          </select></label>
+          <p id="motor-rotina-descricao" className="text-sm text-slate-600">{form.motor === "V2"
+            ? "Fluxo Shopee: preparar candidatos, reconhecer a oferta, preencher em lotes e conferir os produtos salvos. O progresso é registrado entre as etapas."
+            : "Mantém o fluxo atual da habilidade. A adoção do V2 é uma escolha explícita por rotina."}</p>
+          <p className="text-sm text-slate-600">O motor escolhido vale para novas execuções. Trabalhos já enfileirados mantêm seu motor e sua instrução. O navegador precisa estar no modo correspondente.</p>
+        </div>
+        <p className="text-sm">Destino: WhatsApp configurado no aplicativo</p>
         <p className="text-sm">Use horários de São Paulo com pelo menos 15 minutos de intervalo entre si e em relação às outras rotinas ativas. Essa regra também é conferida ao ativar a rotina.</p>
         <p className="text-sm">Na agenda mensal, o dia escolhido só executa nos meses em que existe. Por exemplo, dia 31 não executa em fevereiro.</p>
         {form.horarios.map((item, index) => <div key={index} className="grid items-end gap-2 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto]">
@@ -112,6 +130,7 @@ function Rotinas() {
     {rotinas.map((item) => <article key={item.id} className={painel}>
       <h2 className="break-words font-semibold">{item.nome}</h2>
       <p className="break-words text-sm">{habilidades.find((h) => h.id === item.habilidadeId)?.nome} · {item.arquivada ? "Arquivada" : item.ativa ? "Ativa" : "Pausada"}</p>
+      <p className="text-sm text-slate-600">Motor {item.motor ?? "V1"}{item.motor === "V2" ? " · Ofertas relâmpago Shopee por etapas" : " · Execução por prompt"}</p>
       <ul className="flex flex-wrap gap-2 text-sm">{item.horarios.map((horario) => <li key={`${"diaMes" in horario ? `mes-${horario.diaMes}` : `semana-${horario.dia}`}-${horario.hora}`}>{"diaMes" in horario ? `Todo mês, dia ${horario.diaMes}` : dias[horario.dia]} às {horario.hora}</li>)}</ul>
       <div className="flex flex-wrap gap-2"><Link className={`${secundario} inline-flex items-center`} href={`/automatizacao/historico?rotinaId=${encodeURIComponent(item.id)}`} aria-label={`Histórico da rotina ${item.nome}`}>Histórico</Link></div>
       {usuario?.podeIntervirAutomatizacao && !item.arquivada && <div className="flex flex-wrap items-center gap-2">
@@ -119,10 +138,74 @@ function Rotinas() {
         <span className="text-sm">Executa a habilidade real agora, mesmo com a rotina pausada. Pode realizar ações externas e enviar WhatsApp.</span>
       </div>}
       {usuario?.podeGerenciarRotinas && !item.arquivada && <div className="flex flex-wrap gap-2">
-        <button className={secundario} disabled={salvando} onClick={() => { setForm(item); campoNome.current?.focus(); }}>Editar</button>
+        <button className={secundario} disabled={salvando} onClick={() => { setForm({ ...item, motor: item.motor ?? "V1", fluxo: item.motor === "V2" ? "SHOPEE_OFERTA_RELAMPAGO" : null }); campoNome.current?.focus(); }}>Editar</button>
         <button className={secundario} disabled={salvando} onClick={() => void alterar("PATCH", item, !item.ativa)}>{item.ativa ? "Pausar" : "Ativar"}</button>
         <button className={secundario} disabled={salvando} onClick={() => { if (window.confirm(`Arquivar ${item.nome}?`)) void alterar("DELETE", item); }}>Arquivar</button>
       </div>}
     </article>)}
   </div>;
+}
+
+function ModoNavegador() {
+  const api = useAutomatizacaoApi();
+  const { usuario } = useAuth();
+  const [recurso, setRecurso] = useState<RecursoBrowser | null>(null);
+  const [modo, setModo] = useState<Motor>("V1");
+  const [confirmado, setConfirmado] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
+  const [sucesso, setSucesso] = useState("");
+  const consultaAtual = useRef(0);
+  const carregar = useCallback(async () => {
+    const consulta = ++consultaAtual.current;
+    setCarregando(true);
+    setErro("");
+    try {
+      const atual = await api<RecursoBrowser>("recurso-browser");
+      if (consulta !== consultaAtual.current) return;
+      setRecurso(atual);
+      setModo(atual.modo);
+      setConfirmado(false);
+    } catch (error) { if (consulta === consultaAtual.current) setErro((error as Error).message); }
+    finally { if (consulta === consultaAtual.current) setCarregando(false); }
+  }, [api]);
+  useEffect(() => { void carregar(); }, [carregar]);
+
+  async function salvar() {
+    if (!recurso || !confirmado || recurso.estado === "OCUPADO") return;
+    setSalvando(true);
+    setErro("");
+    setSucesso("");
+    try {
+      await api("recurso-browser", "PATCH", { modo, revisao: recurso.revisao, confirmarSemChamadaAtiva: true });
+      await carregar();
+      setSucesso("Modo do navegador atualizado. As execuções mantêm seus motores originais.");
+    } catch (error) { setErro((error as Error).message); setConfirmado(false); }
+    finally { setSalvando(false); }
+  }
+
+  return <section className={painel} aria-labelledby="modo-navegador-titulo" aria-busy={carregando || salvando}>
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0"><h2 id="modo-navegador-titulo" className="font-semibold">Modo do navegador da VM</h2>
+        <p className="mt-1 text-sm text-slate-600">Um único motor pode usar o navegador compartilhado por vez.</p></div>
+      <button type="button" className={secundario} disabled={carregando || salvando} onClick={() => void carregar()}>Atualizar navegador</button>
+    </div>
+    <Feedback {...{ carregando, erro, sucesso }} />
+    {recurso && <>
+      <p className="text-sm">Modo atual: <strong>{recurso.modo}</strong> · {recurso.estado === "LIVRE" ? "Disponível" : recurso.estado === "OCUPADO" ? "Em uso" : "Em quarentena"}</p>
+      {recurso.motivo && <p className="break-words text-sm text-slate-600">{recurso.motivo}</p>}
+      {recurso.estado !== "LIVRE" && <p role="status" className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">{recurso.estado === "OCUPADO"
+        ? "Há uma chamada ou execução registrada em andamento. Aguarde e atualize o estado antes de trocar o modo."
+        : "O navegador está bloqueado após uma execução incerta. Confira na VM se a chamada terminou antes de confirmar a liberação. Timeout não comprova que o navegador parou."}</p>}
+      {usuario?.podeIntervirAutomatizacao && <fieldset className="min-w-0 space-y-3" disabled={carregando || salvando || recurso.estado === "OCUPADO"}>
+        <label className="block text-sm">Motor autorizado no navegador<select className="input mt-1 min-h-11 w-full" value={modo} onChange={(e) => { setModo(e.target.value === "V2" ? "V2" : "V1"); setConfirmado(false); setSucesso(""); }}>
+          <option value="V1">V1 · Rotinas atuais</option><option value="V2">V2 · Execução por etapas</option>
+        </select></label>
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2 text-sm"><input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={confirmado} onChange={(e) => setConfirmado(e.target.checked)} />
+          <span>Conferi na VM que não há chamada de navegador em andamento e confirmo o modo selecionado.</span></label>
+        <button type="button" className={secundario} disabled={!confirmado || (modo === recurso.modo && recurso.estado === "LIVRE")} onClick={() => void salvar()}>{salvando ? "Salvando modo…" : recurso.estado === "QUARENTENA" ? "Confirmar modo e liberar navegador" : "Salvar modo do navegador"}</button>
+      </fieldset>}
+    </>}
+  </section>;
 }

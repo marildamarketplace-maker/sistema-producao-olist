@@ -17,7 +17,10 @@ export async function iniciarWorkers(opcoes: Opcoes): Promise<number> {
   const criar = opcoes.criarProcesso ?? ((arquivo, ambiente) => spawn(process.execPath, ["--import", "tsx", arquivo], {
     env: ambiente, shell: false, detached: process.platform !== "win32", stdio: ["ignore", "inherit", "inherit"],
   }));
-  const workers = [{ nome: "Rotinas", arquivo: "scripts/automatizacao-worker.ts" }];
+  const motor = env.AUTOMATIZACAO_WORKER_MOTOR ?? "V1";
+  if (motor !== "V1" && motor !== "V2") throw new Error("AUTOMATIZACAO_WORKER_MOTOR deve ser V1 ou V2.");
+  const workers = [{ nome: motor === "V2" ? "Rotinas V2" : "Rotinas",
+    arquivo: motor === "V2" ? "scripts/automatizacao-worker-v2.ts" : "scripts/automatizacao-worker.ts" }];
   if (env.TRABALHOS_IA_WORKER_TOKEN?.trim()) workers.push({ nome: "Trabalhos IA", arquivo: "scripts/trabalhos-ia-worker.ts" });
   else informar("[iniciador] IA desativada: configure TRABALHOS_IA_WORKER_TOKEN no worker.env para iniciar os dois processos.");
 

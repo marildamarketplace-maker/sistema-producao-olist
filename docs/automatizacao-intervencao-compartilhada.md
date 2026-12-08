@@ -17,6 +17,13 @@ A retomada é solicitada pelo operador; o agendador mantém suas regras existent
 Não há garantia de execução exatamente uma vez em interfaces externas: submissões incertas
 exigem reconciliação e permanecem pendentes quando a ausência não puder ser comprovada.
 
+Na Shopee, `/verify/traffic/error` com “Página indisponível” é tratado como impedimento
+de acesso/verificação: o agente deve preservar a aba e encerrar o canal bloqueado,
+sem novas submissões, campanhas ou reloads. Essa rota não comprova verificação expirada
+nem autoriza a exceção de atualização. A mensagem genérica sem evidência de bloqueio
+continua erro técnico; a rota, isoladamente, não determina causa de IP ou sessão.
+Essa orientação não desbloqueia a Shopee e depende de observação pelo agente.
+
 ## Integração
 
 `src/lib/automatizacao/intervencao-compartilhada.ts` contém o padrão seguro e o compositor.

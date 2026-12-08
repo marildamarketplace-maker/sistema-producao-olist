@@ -23,6 +23,8 @@ export const diagnosticoCodexSchema = z.object({
   motivo: z.enum(Object.keys(descricoes) as [keyof typeof descricoes, ...(keyof typeof descricoes)[]]),
   codigoSaida: z.number().int().nullable().optional(),
   sinal: z.enum(["SIGTERM", "SIGKILL", "SIGINT", "SIGABRT", "SIGSEGV", "SIGBUS", "SIGPIPE", "SIGHUP"]).optional(),
+  // Só o wrapper local pode afirmar que nenhum processo chegou a ser criado.
+  processoIniciado: z.literal(false).optional(),
 });
 export type DiagnosticoCodex = z.infer<typeof diagnosticoCodexSchema>;
 

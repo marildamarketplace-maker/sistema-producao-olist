@@ -8,6 +8,8 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { habilidadeSchema, rotinaSchema, statusExecucao } from "@/lib/automatizacao/contrato";
 import { aplicativoTemJob, CHAVES_JOB } from "@/lib/aplicativo-jobs";
 import { normalizarDestinatariosWhatsapp } from "@/lib/notification";
+import { ConflitoAutomatizacao, lerRecursoBrowser, trocarModoBrowser } from "@/lib/automatizacao/recurso-browser";
+import { retomarExecucao } from "@/lib/automatizacao/retomada-execucao";
 
 type Contexto = { params: Promise<{ recurso: string }> };
 class ErroHttp extends Error {
@@ -40,6 +42,7 @@ async function autorizar(request: Request) {
 }
 
 function erro(error: unknown) {
+  if (error instanceof ConflitoAutomatizacao) return Response.json({ error: error.message }, { status: 409 });
   if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
     return Response.json({ error: "Já existe uma execução para esse horário ou outra execução em aberto para a rotina." }, { status: 409 });
   }
@@ -54,6 +57,44 @@ export async function GET(request: Request, contexto: Contexto) {
   try {
     const { aplicativoId } = await autorizar(request);
     const { recurso } = await contexto.params;
+    if (recurso === "recurso-browser") return Response.json(await lerRecursoBrowser(aplicativoId));
+    if (recurso === "tentativas") {
+      const busca = new URL(request.url).searchParams;
+      const id = z.uuid().parse(busca.get("id"));
+      const pagina = z.coerce.number().int().min(0).max(1000).parse(busca.get("pagina") ?? 0);
+      const execucao = await prisma.execucaoAutomatizacao.findFirst({
+        where: { id, aplicativoId }, select: { _count: { select: { tentativas: true } },
+          tentativas: { orderBy: [{ iniciadaEm: "desc" }, { id: "desc" }], skip: pagina * 10, take: 11,
+            select: { id: true, iniciadaEm: true, encerradaEm: true, status: true, resultado: true,
+              avisos: { select: { notification: { select: { id: true, status: true } } } } },
+          },
+        },
+      });
+      if (!execucao) throw new ErroHttp(404, "Execução indisponível.");
+      return Response.json({ tentativas: execucao.tentativas.slice(0, 10), temMais: execucao.tentativas.length > 10, totalTentativas: execucao._count.tentativas });
+    }
+    if (recurso === "eventos") {
+      const busca = new URL(request.url).searchParams;
+      const id = z.uuid().parse(busca.get("id"));
+      const pagina = z.coerce.number().int().min(0).max(1000).parse(busca.get("pagina") ?? 0);
+      // Projeta somente metadados seguros no banco. Intenções privadas e checkpoints
+      // não atravessam banco → servidor → navegador nesta listagem.
+      const eventos = await prisma.$queryRaw<{ id: string; tipo: string; criadoEm: Date; dados: Record<string, string | number> }[]>`
+        SELECT id, tipo, "criadoEm", jsonb_strip_nulls(jsonb_build_object(
+          'motivo', CASE WHEN jsonb_typeof(dados->'motivo') = 'string' THEN left(dados->>'motivo',360) END,
+          'fase', CASE WHEN jsonb_typeof(dados->'fase') = 'string' THEN left(dados->>'fase',40) END,
+          'idOperacao', CASE WHEN jsonb_typeof(dados->'idOperacao') = 'string' THEN left(dados->>'idOperacao',36) END,
+          'tipo', CASE WHEN jsonb_typeof(dados->'tipo') = 'string' THEN left(dados->>'tipo',80) END,
+          'ferramenta', CASE WHEN jsonb_typeof(dados->'ferramenta') = 'string' THEN left(dados->>'ferramenta',80) END,
+          'hashPromptFase', CASE WHEN jsonb_typeof(dados->'hashPromptFase') = 'string' THEN left(dados->>'hashPromptFase',64) END,
+          'revisao', CASE WHEN jsonb_typeof(dados->'revisao') = 'number' THEN dados->'revisao' END,
+          'duracaoMs', CASE WHEN jsonb_typeof(dados->'duracaoMs') = 'number' THEN dados->'duracaoMs' END
+        )) AS dados FROM automatizacao_evento_v2
+        WHERE "aplicativoId" = ${aplicativoId}::uuid AND "execucaoId" = ${id}::uuid
+        ORDER BY "criadoEm" DESC, id DESC LIMIT 26 OFFSET ${pagina * 25}
+      `;
+      return Response.json({ eventos: eventos.slice(0, 25), temMais: eventos.length > 25 });
+    }
     if (recurso === "habilidades") {
       return Response.json(await prisma.habilidadeAutomatizacao.findMany({
         where: { aplicativoId }, orderBy: [{ arquivada: "asc" }, { nome: "asc" }],
@@ -85,11 +126,15 @@ export async function GET(request: Request, contexto: Contexto) {
           status: filtros.status, tipo: filtros.tipo, previstoEm: periodo, tentativas: filtroAvisos },
         orderBy: [{ previstoEm: "desc" }, { id: "desc" }], skip: filtros.pagina * 25, take: 26,
         select: {
-          id: true, status: true, tipo: true, previstoEm: true, rotina: { select: { nome: true } },
+          id: true, status: true, tipo: true, previstoEm: true, motor: true, fluxo: true,
+          resumoV2: true, revisaoCheckpoint: true, origemId: true, substituidaPorId: true,
+          _count: { select: { tentativas: true } },
+          rotina: { select: { nome: true } },
           versao: { select: { numero: true } },
           tentativas: {
-            orderBy: { iniciadaEm: "desc" },
-            select: { iniciadaEm: true, encerradaEm: true, status: true, resultado: true,
+            take: 10,
+            orderBy: [{ iniciadaEm: "desc" }, { id: "desc" }],
+            select: { id: true, iniciadaEm: true, encerradaEm: true, status: true, resultado: true,
               avisos: { select: { notification: { select: { id: true, status: true } } } } },
           },
         },
@@ -101,7 +146,7 @@ export async function GET(request: Request, contexto: Contexto) {
         select: { rotina: { select: { nome: true } }, previstoEm: true, motivo: true },
       }),
     ]);
-    return Response.json({ execucoes: execucoes.slice(0, 25), disparos: filtros.habilidadeId ? [] : disparos.slice(0, 25), temMais: execucoes.length > 25 || (!filtros.habilidadeId && disparos.length > 25) });
+    return Response.json({ execucoes: execucoes.slice(0, 25).map(({ _count, ...e }) => ({ ...e, totalTentativas: _count?.tentativas ?? e.tentativas?.length ?? 0, protocolo: e.motor === "V2" ? 2 : null })), disparos: filtros.habilidadeId ? [] : disparos.slice(0, 25), temMais: execucoes.length > 25 || (!filtros.habilidadeId && disparos.length > 25) });
   } catch (error) { return erro(error); }
 }
 
@@ -110,6 +155,13 @@ async function alterar(request: Request, contexto: Contexto) {
     const usuario = await autorizar(request);
     const { aplicativoId } = usuario;
     const { recurso } = await contexto.params;
+    if (recurso === "recurso-browser" && request.method === "PATCH") {
+      if (!usuario.podeIntervirAutomatizacao) throw new ErroHttp(403, "Acesso restrito.");
+      const texto = await lerCorpoLimitado(request, 2_000);
+      if (texto === null) throw new ErroHttp(413, "O conteúdo excede o tamanho permitido.");
+      const entrada = z.object({ modo: z.enum(["V1", "V2"]), revisao: z.number().int().nonnegative(), confirmarSemChamadaAtiva: z.literal(true) }).strict().parse(JSON.parse(texto));
+      return Response.json(await trocarModoBrowser(aplicativoId, entrada));
+    }
     const id = request.method === "POST" && recurso !== "historico" ? undefined
       : z.uuid().parse(new URL(request.url).searchParams.get("id"));
     const arquivar = request.method === "DELETE";
@@ -160,15 +212,16 @@ async function alterar(request: Request, contexto: Contexto) {
         `;
         if (!rotina) throw new ErroHttp(404, "Rotina indisponível.");
         const ativa = await tx.execucaoAutomatizacao.findFirst({
-          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA"] } },
-          select: { id: true, status: true },
+          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA"] } },
+          select: { id: true, status: true, motor: true },
         });
         const existente = ativa ?? await tx.execucaoAutomatizacao.findFirst({
-          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { not: "CONCLUIDA" } },
+          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "SUBSTITUIDA"] } },
           orderBy: { previstoEm: "desc" },
-          select: { id: true, status: true },
+          select: { id: true, status: true, motor: true },
         });
         if (existente && ["FALHA_FINAL", "BLOQUEADA"].includes(existente.status)) {
+          if (existente.motor === "V2") throw new ErroHttp(409, "Use Retomar original ou Aplicar versão atual no histórico para continuar esta execução V2.");
           await tx.execucaoAutomatizacao.updateMany({
             where: { id: existente.id, aplicativoId, status: { in: ["FALHA_FINAL", "BLOQUEADA"] } },
             data: { status: "PENDENTE", disponivelEm: new Date(), tentativa: 0, rodada: { increment: 1 } },
@@ -176,6 +229,7 @@ async function alterar(request: Request, contexto: Contexto) {
           return { id: existente.id, situacao: "REENFILEIRADA" };
         }
         if (existente?.status === "EM_EXECUCAO") return { id: existente.id, situacao: "EM_EXECUCAO" };
+        if (existente?.status === "QUARENTENA") throw new ErroHttp(409, "Confirme o encerramento das chamadas no recurso do navegador antes de retomar pelo histórico.");
         if (existente) {
           await tx.execucaoAutomatizacao.updateMany({
             where: { id: existente.id, aplicativoId, status: { in: ["PENDENTE", "AGUARDANDO_RETRY"] } },
@@ -189,10 +243,12 @@ async function alterar(request: Request, contexto: Contexto) {
         });
         if (!versao) throw new ErroHttp(409, "A habilidade da rotina está indisponível.");
         const agora = Date.now();
+        const motor = await tx.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: rotinaId }, select: { motor: true, fluxo: true } });
         return tx.execucaoAutomatizacao.create({
           data: {
             aplicativoId, rotinaId, tipo: "EXECUTAR_PROMPT", versaoId: versao.id,
             previstoEm: new Date(agora % 60_000 === 0 ? agora + 1 : agora),
+            motor: motor.motor, fluxo: motor.fluxo,
           },
           select: { id: true },
         });
@@ -224,9 +280,9 @@ async function alterar(request: Request, contexto: Contexto) {
         }
 
         const atual = id ? await tx.$queryRaw<{
-          nome: string; habilidadeId: string; ativa: boolean; horarios: Parameters<typeof revisaoRotina>[0]["horarios"];
+          nome: string; habilidadeId: string; ativa: boolean; horarios: Parameters<typeof revisaoRotina>[0]["horarios"]; motor: string; fluxo: string | null;
         }[]>`
-          SELECT nome, "habilidadeId", ativa, horarios FROM automatizacao_rotina
+          SELECT nome, "habilidadeId", ativa, horarios, motor, fluxo FROM automatizacao_rotina
           WHERE id = ${id}::uuid AND "aplicativoId" = ${aplicativoId}::uuid AND NOT arquivada FOR UPDATE
         ` : [];
         if (id && !atual[0]) throw new ErroHttp(404, "Rotina indisponível.");
@@ -258,7 +314,7 @@ async function alterar(request: Request, contexto: Contexto) {
         }
         const alteracao = arquivar ? { ativa: false, arquivada: true }
           : status ? { ativa: status.ativa, ...(status.ativa && !atual[0].ativa ? { cursor: new Date() } : {}) }
-          : dados ? { nome: dados.nome, habilidadeId: dados.habilidadeId, horarios: dados.horarios, cursor: new Date() }
+          : dados ? { nome: dados.nome, habilidadeId: dados.habilidadeId, horarios: dados.horarios, motor: dados.motor, fluxo: dados.fluxo, cursor: new Date() }
           : {};
         await tx.rotinaAutomatizacao.updateMany({ where: { id, aplicativoId, arquivada: false }, data: alteracao });
       });
@@ -272,11 +328,9 @@ async function alterar(request: Request, contexto: Contexto) {
         if (!alterada.count) throw new ErroHttp(409, "A notificação não está disponível para reenvio.");
         return Response.json({ ok: true });
       }
-      const atualizada = await prisma.execucaoAutomatizacao.updateMany({
-        where: { id, aplicativoId, tipo: { not: "TESTE_ROTINA" }, status: { in: ["FALHA_FINAL", "BLOQUEADA"] } },
-        data: { status: "PENDENTE", disponivelEm: new Date(), tentativa: 0, rodada: { increment: 1 } },
-      });
-      if (!atualizada.count) throw new ErroHttp(409, "A execução não está disponível para retentativa.");
+      const acao = new URL(request.url).searchParams.get("acao");
+      if (acao && !["retomar", "retentar", "aplicar_atual"].includes(acao)) throw new ErroHttp(400, "Ação inválida.");
+      return Response.json(await retomarExecucao(aplicativoId, id!, acao === "aplicar_atual"));
     } else {
       throw new ErroHttp(404, "Recurso inexistente.");
     }

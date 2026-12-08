@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comporIntervencao, habilidadeIntervencao, inicioIntervencao, fimIntervencao } from "../src/lib/automatizacao/intervencao-compartilhada";
+import { comporIntervencao, habilidadeIntervencao, inicioIntervencao, fimIntervencao, incluirRegraVerificacaoTrafegoShopee, regraVerificacaoTrafegoShopee } from "../src/lib/automatizacao/intervencao-compartilhada";
 
 test("composição preserva tarefa e substitui cópia anterior sem duplicar módulo", () => {
   const original = "# Publicar\nSomente SKU autorizado.";
@@ -38,4 +38,25 @@ test("tratamento exige resolução manual, reconciliação e saída bloqueada se
   assert.match(habilidadeIntervencao, /Continue somente canais independentes/);
   assert.match(habilidadeIntervencao, /Não envie WhatsApp/);
   assert.match(habilidadeIntervencao, /Nunca capture credenciais/);
+});
+
+test("nova regra preserva atualizações do módulo remoto e não se duplica", () => {
+  const anterior = "# Módulo\n## Recuperar verificação expirada\nUma atualização segura autorizada.\n## Detectar e interromper somente o canal afetado\nPreserve a sessão.\n";
+  const atualizado = incluirRegraVerificacaoTrafegoShopee(anterior);
+  assert.ok(atualizado.startsWith("# Módulo\n## Recuperar verificação expirada\nUma atualização segura autorizada.\n"));
+  assert.ok(atualizado.endsWith("Preserve a sessão.\n"));
+  assert.equal(incluirRegraVerificacaoTrafegoShopee(atualizado), atualizado);
+  assert.throws(() => incluirRegraVerificacaoTrafegoShopee("# Outra habilidade"), /incompatível/);
+});
+
+test("regra de tráfego distingue bloqueio de erro genérico e chega às retomadas", () => {
+  const tarefa = "# Preencher somente a oferta autorizada";
+  const antiga = `${tarefa}\n${inicioIntervencao}\nMódulo antigo\n${fimIntervencao}`;
+  const atual = comporIntervencao(antiga);
+  assert.ok(atual.startsWith(tarefa));
+  assert.equal(atual.split(regraVerificacaoTrafegoShopee).length, 2);
+  assert.match(atual, /caminho \/verify\/traffic\/error/);
+  assert.match(atual, /concluida=false e bloqueada=true/);
+  assert.match(atual, /isolada,[\s\S]*continua erro técnico: use concluida=false e bloqueada=false/);
+  assert.match(atual, /não comprova verificação expirada/);
 });

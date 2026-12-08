@@ -25,6 +25,23 @@ test("sem credencial IA, o iniciador mantém somente as rotinas", async () => {
   f.parar.abort(); assert.equal(await encerrado, 0); assert.deepEqual(f.filhos[0].sinais, ["SIGTERM"]);
 });
 
+test("V2 exige seleção explícita e substitui somente o consumidor de rotinas no iniciador", async () => {
+  const f = fixture();
+  const encerrado = iniciarWorkers({ ...f.opcoes, env: {
+    NODE_ENV: "test", AUTOMATIZACAO_WORKER_MOTOR: "V2", TRABALHOS_IA_WORKER_TOKEN: "token-privado",
+  } });
+  assert.deepEqual(f.filhos.map(x => x.arquivo), ["scripts/automatizacao-worker-v2.ts", "scripts/trabalhos-ia-worker.ts"]);
+  f.parar.abort();
+  assert.equal(await encerrado, 0);
+  assert.doesNotMatch(f.logs.join(), /token-privado/);
+});
+
+test("motor desconhecido falha antes de criar consumidores", async () => {
+  const f = fixture();
+  await assert.rejects(iniciarWorkers({ ...f.opcoes, env: { NODE_ENV: "test", AUTOMATIZACAO_WORKER_MOTOR: "V3" } }), /deve ser V1 ou V2/);
+  assert.equal(f.filhos.length, 0);
+});
+
 test("credencial IA habilita os dois processos e Ctrl+C encerra ambos", async () => {
   const f = fixture(); const encerrado = iniciarWorkers({ ...f.opcoes, env: { NODE_ENV: "test", TRABALHOS_IA_WORKER_TOKEN: "segredo-nao-logar" } });
   assert.deepEqual(f.filhos.map(x => x.arquivo), ["scripts/automatizacao-worker.ts", "scripts/trabalhos-ia-worker.ts"]);

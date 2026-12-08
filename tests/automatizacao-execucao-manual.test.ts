@@ -11,6 +11,7 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
   let existente: { id: string; status: string } | null = null;
   const atualizacoes: Record<string, unknown>[] = [];
   const tx = {
+    rotinaAutomatizacao: { findUniqueOrThrow: async () => ({ motor: "V1", fluxo: null }) },
     $queryRaw: async (_sql: TemplateStringsArray, ...values: string[]) => {
       locks++;
       assert.deepEqual(values, [rotinaId, aplicativoId]);
@@ -28,7 +29,7 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
       },
       findFirst: async ({ where }: { where: unknown }) => {
         const filtro = where as { status: { notIn?: string[] } };
-        assert.deepEqual(where, { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: filtro.status.notIn ? { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA"] } : { not: "CONCLUIDA" } });
+        assert.deepEqual(where, { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: filtro.status.notIn?.length === 4 ? ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA"] : ["CONCLUIDA", "SUBSTITUIDA"] } });
         return filtro.status.notIn?.includes(existente?.status ?? "") ? null : existente;
       },
       create: async ({ data }: { data: Record<string, unknown> }) => {

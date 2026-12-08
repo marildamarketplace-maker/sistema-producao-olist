@@ -21,7 +21,8 @@
     "worker:estampas": "tsx scripts/estampas-worker.ts",
     "batch:estampas": "tsx scripts/estampas-batch.ts",
     "worker:ia": "node --import tsx scripts/trabalhos-ia-worker.ts",
-    "worker:automatizacao": "node --import tsx scripts/automatizacao-worker.ts"
+    "worker:automatizacao": "node --import tsx scripts/automatizacao-worker.ts",
+    "worker:automatizacao:v2": "node --import tsx scripts/automatizacao-worker-v2.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",

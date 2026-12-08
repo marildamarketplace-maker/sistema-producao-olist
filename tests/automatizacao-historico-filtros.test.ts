@@ -40,7 +40,9 @@ test("histórico filtra pela habilidade executada, combina rotina e mantém isol
   assert.equal(consultaExecucao.skip, 25);
   assert.equal(consultaExecucao.take, 26);
   assert.equal(chamadasDisparo, 0);
-  assert.deepEqual(await resposta.json(), { execucoes: [{ id: 0 }], disparos: [], temMais: false });
+  assert.deepEqual(await resposta.json(), { execucoes: [{ id: 0, protocolo: null, totalTentativas: 0 }], disparos: [], temMais: false });
+  assert.equal((consultaExecucao.select as Record<string, unknown>).checkpointV2, undefined);
+  assert.equal((consultaExecucao.select as Record<string, unknown>).resumoV2, true);
   quantidade = 26;
   resposta = await consultar(`habilidadeId=${habilidadeId}`);
   const dados = await resposta.json();

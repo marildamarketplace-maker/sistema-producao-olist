@@ -26,6 +26,9 @@ export const rotinaSchema = z.object({
   habilidadeId: z.uuid(),
   horarios: horariosSchema,
   ativa: z.boolean().default(false),
-});
+  motor: z.enum(["V1", "V2"]).default("V1"),
+  fluxo: z.literal("SHOPEE_OFERTA_RELAMPAGO").nullable().default(null),
+}).refine((v) => v.motor === "V2" ? v.fluxo === "SHOPEE_OFERTA_RELAMPAGO" : v.fluxo === null,
+  { message: "V2 exige o fluxo de ofertas Shopee; V1 preserva o executor original.", path: ["motor"] });
 
-export const statusExecucao = ["PENDENTE", "EM_EXECUCAO", "AGUARDANDO_RETRY", "CONCLUIDA", "FALHA_FINAL", "BLOQUEADA"] as const;
+export const statusExecucao = ["PENDENTE", "EM_EXECUCAO", "AGUARDANDO_RETRY", "CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "QUARENTENA", "SUBSTITUIDA"] as const;

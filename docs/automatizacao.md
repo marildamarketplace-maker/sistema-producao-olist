@@ -1,5 +1,8 @@
 # Operação da Automatização
 
+O [worker V2 de ofertas Shopee](automatizacao-worker-v2.md) tem consumidor e
+ativação próprios. O comando e a inicialização V1 continuam sendo o padrão.
+
 ## Agendas semanais e mensais
 
 Cada horário usa `{ "dia": 0..6, "hora": "HH:mm" }` para a semana (domingo = 0)
