@@ -55,7 +55,7 @@ export async function carregarAmbienteWorkerV2(opcoes: {
       throw new ErroInicializacaoWorkerV2("CONFIG_ARQUIVO");
     }
   }
-  return { ...arquivos, ...Object.fromEntries(Object.entries(source).filter(([, valor]) => valor !== undefined)) };
+  return { ...arquivos, ...Object.fromEntries(Object.entries(source).filter(([, valor]) => valor !== undefined)), NODE_ENV: source.NODE_ENV };
 }
 
 const versaoSegura = /^[a-zA-Z0-9._+-]{1,80}$/;
@@ -132,11 +132,7 @@ export async function prepararWorkerV2(opcoes: {
   const login = await executar(["login", "status"], "AUTH_CHATGPT");
   if (!/logged in using chatgpt/i.test(`${login.stdout}\n${login.stderr}`)) throw new ErroInicializacaoWorkerV2("AUTH_CHATGPT");
 
-  opcoes.informar?.("MCP");
-  try { await (opcoes.validarMcp ?? validarMcpWorkerV2)({ url: source.AUTOMATIZACAO_BROWSER_MCP_URL!, signal: opcoes.signal }); }
-  catch { throw new ErroInicializacaoWorkerV2("MCP"); }
   opcoes.signal?.throwIfAborted();
-
   opcoes.informar?.("API");
   const api: ApiWorkerV2 = opcoes.criarApi?.({ destino, token }) ?? criarClienteFilaWorker({ destino, token, registrarFalha: opcoes.registrarFalha ?? (() => {}) });
   let recurso: ReturnType<typeof respostaConfiguracaoV2Schema.parse>;
@@ -145,6 +141,10 @@ export async function prepararWorkerV2(opcoes: {
   if (recurso.modo !== "V2") throw new ErroInicializacaoWorkerV2("MODO_BROWSER");
   if (recurso.estado === "QUARENTENA") throw new ErroInicializacaoWorkerV2("BROWSER_QUARENTENA");
   if (recurso.estado !== "LIVRE") throw new ErroInicializacaoWorkerV2("BROWSER_OCUPADO");
+  opcoes.signal?.throwIfAborted();
+  opcoes.informar?.("MCP");
+  try { await (opcoes.validarMcp ?? validarMcpWorkerV2)({ url: source.AUTOMATIZACAO_BROWSER_MCP_URL!, signal: opcoes.signal }); }
+  catch { throw new ErroInicializacaoWorkerV2("MCP"); }
   opcoes.signal?.throwIfAborted();
   return { opcoesConsumidor, workerBuild, cli, executable, browser, env, api };
 }

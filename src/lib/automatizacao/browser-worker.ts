@@ -1,6 +1,13 @@
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 
+export const FERRAMENTAS_BROWSER_WORKER = [
+  "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click",
+  "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option",
+  "browser_wait_for", "browser_tabs", "browser_take_screenshot", "browser_handle_dialog",
+  "browser_hover", "browser_drag", "browser_resize",
+] as const;
+
 export function configurarBrowserWorker(source: NodeJS.ProcessEnv = process.env) {
   if (source.AUTOMATIZACAO_BROWSER_ENABLED !== "true") return null;
   const endpoint = source.AUTOMATIZACAO_BROWSER_MCP_URL;
@@ -32,12 +39,7 @@ export function configurarBrowserWorker(source: NodeJS.ProcessEnv = process.env)
     // O worker não tem operador para responder prompts de aprovação.
     // Autoriza apenas as ferramentas de interação listadas deste MCP local.
     "mcp_servers.browser.default_tools_approval_mode": "approve",
-    "mcp_servers.browser.enabled_tools": [
-      "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click",
-      "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option",
-      "browser_wait_for", "browser_tabs", "browser_take_screenshot", "browser_handle_dialog",
-      "browser_hover", "browser_drag", "browser_resize",
-    ],
+    "mcp_servers.browser.enabled_tools": FERRAMENTAS_BROWSER_WORKER,
     "mcp_servers.browser.startup_timeout_sec": 60,
     "mcp_servers.browser.tool_timeout_sec": 90,
     // Interação por elementos; sem JavaScript arbitrário nem uploads locais.

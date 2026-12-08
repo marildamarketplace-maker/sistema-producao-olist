@@ -1,9 +1,7 @@
+import { FERRAMENTAS_BROWSER_WORKER } from "./browser-worker";
+
 const LIMITE_RESPOSTA = 256_000;
 const VERSOES_PROTOCOLO = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
-const FERRAMENTAS_NECESSARIAS = [
-  "browser_tabs", "browser_snapshot", "browser_click", "browser_type",
-  "browser_fill_form", "browser_navigate",
-];
 
 export type CodigoErroMcpWorkerV2 = "MCP_CONEXAO" | "MCP_FERRAMENTAS" | "MCP_BROWSER";
 
@@ -153,7 +151,7 @@ export async function validarMcpWorkerV2(opcoes: {
         if (!objeto(tool) || typeof tool.name !== "string") throw new ErroValidacaoMcpWorkerV2(etapa);
         ferramentas.add(tool.name);
       }
-      if (FERRAMENTAS_NECESSARIAS.every(nome => ferramentas.has(nome))) break;
+      if (FERRAMENTAS_BROWSER_WORKER.every(nome => ferramentas.has(nome))) break;
       if (lista.nextCursor === undefined) break;
       if (typeof lista.nextCursor !== "string" || !lista.nextCursor.length || lista.nextCursor.length > 4096 || cursores.has(lista.nextCursor)) {
         throw new ErroValidacaoMcpWorkerV2(etapa);
@@ -161,7 +159,7 @@ export async function validarMcpWorkerV2(opcoes: {
       cursor = lista.nextCursor;
       cursores.add(cursor);
     }
-    if (FERRAMENTAS_NECESSARIAS.some(nome => !ferramentas.has(nome))) throw new ErroValidacaoMcpWorkerV2(etapa);
+    if (FERRAMENTAS_BROWSER_WORKER.some(nome => !ferramentas.has(nome))) throw new ErroValidacaoMcpWorkerV2(etapa);
     etapa = "MCP_BROWSER";
     const abas = await rpc("tools/call", { name: "browser_tabs", arguments: { action: "list" } });
     if ((abas.isError !== undefined && abas.isError !== false) || !Array.isArray(abas.content)) throw new ErroValidacaoMcpWorkerV2(etapa);
@@ -171,7 +169,8 @@ export async function validarMcpWorkerV2(opcoes: {
     throw new ErroValidacaoMcpWorkerV2(etapa);
   } finally {
     if (sessao && !signal.aborted) {
-      // Termina apenas a sessão criada por este preflight; browser_close nunca é chamado.
+      // Termina a sessão deste preflight. No serviço com Chromium externo por CDP,
+      // Playwright desconecta do navegador independente; browser_close não é chamado.
       try {
         const response = await aguardar(requisitar(opcoes.url, { method: "DELETE", headers: headers(), redirect: "error", signal }), signal);
         void response.body?.cancel().catch(() => {});

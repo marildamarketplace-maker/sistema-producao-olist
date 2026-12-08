@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { configurarBrowserWorker, FERRAMENTAS_BROWSER_WORKER } from "../src/lib/automatizacao/browser-worker";
 import { ErroValidacaoMcpWorkerV2, validarMcpWorkerV2 } from "../src/lib/automatizacao/validar-mcp-worker-v2";
 
 const url = "http://127.0.0.1:8931/mcp";
-const ferramentas = ["browser_tabs", "browser_snapshot", "browser_click", "browser_type", "browser_fill_form", "browser_navigate"];
+const ferramentas = FERRAMENTAS_BROWSER_WORKER;
 type RequestRpc = { id: number; method: string; params: Record<string, unknown> };
 const json = (valor: unknown, headers?: HeadersInit) => new Response(JSON.stringify(valor), {
   headers: { "content-type": "application/json", ...headers },
@@ -52,6 +53,14 @@ test("MCP preflight negocia sessão, valida ferramentas e lista abas sem navegar
     assert.equal(headers.get("mcp-session-id"), indice === 0 ? null : "sessao-do-preflight");
     assert.equal(headers.get("mcp-protocol-version"), indice === 0 ? null : "2024-11-05");
   }
+});
+
+test("preflight usa as mesmas 15 ferramentas da configuração CLI V1/V2", () => {
+  assert.equal(ferramentas.length, 15);
+  const browser = configurarBrowserWorker({ NODE_ENV: "test", AUTOMATIZACAO_BROWSER_ENABLED: "true", AUTOMATIZACAO_BROWSER_MCP_URL: url });
+  const argumento = browser!.argsCodex.find(valor => valor.startsWith("mcp_servers.browser.enabled_tools="));
+  assert.ok(argumento);
+  assert.deepEqual(JSON.parse(argumento.slice(argumento.indexOf("=") + 1)), ferramentas);
 });
 
 test("MCP preflight aceita servidor sem sessão e versão negociada compatível", async () => {
@@ -113,6 +122,13 @@ test("MCP preflight preserva correlação em lote JSON e SSE com data em múltip
 test("MCP preflight rejeita ferramenta ausente antes de consultar navegador", async () => {
   const s = servidor({ responder: rpc => json({ jsonrpc: "2.0", id: rpc.id,
     result: rpc.method === "tools/list" ? { tools: [{ name: "browser_tabs" }] } : resultado(rpc) }) });
+  await assert.rejects(validarMcpWorkerV2({ url, requisitar: s.requisitar }), { message: "MCP_FERRAMENTAS" });
+  assert.ok(!s.requests.some(r => r.rpc?.method === "tools/call"));
+});
+
+test("MCP preflight rejeita ausência de select_option antes de consultar navegador", async () => {
+  const s = servidor({ responder: rpc => json({ jsonrpc: "2.0", id: rpc.id,
+    result: rpc.method === "tools/list" ? { tools: ferramentas.filter(nome => nome !== "browser_select_option").map(name => ({ name })) } : resultado(rpc) }) });
   await assert.rejects(validarMcpWorkerV2({ url, requisitar: s.requisitar }), { message: "MCP_FERRAMENTAS" });
   assert.ok(!s.requests.some(r => r.rpc?.method === "tools/call"));
 });
