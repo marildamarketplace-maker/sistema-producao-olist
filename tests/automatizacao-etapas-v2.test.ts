@@ -276,3 +276,12 @@ test("schema JSON de saída é fechado e resumo não inclui o checkpoint complet
   assert.deepEqual(resumo, { fluxo: "HABILIDADE_ETAPAS", fase: "EXECUTAR", capacidade: 1, habilitados: 0, vinculos: 0, descartes: 0, jaAtivos: 0, candidatos: 1, ultimaEvolucaoEm: iso, ofertaId: null, pendencia: null, revisao: 7 });
   assert.ok(!("plano" in resumo));
 });
+
+
+test("anúncio já ativo não volta a pendente para simular nova resolução", () => {
+  const a = boost();
+  a.impulsionamento.candidatos[0] = { ...a.impulsionamento.candidatos[0], estado: "JA_ATIVO", cronometroSegundos: 14000, verificadoEm: iso };
+  const p = structuredClone(a);
+  p.impulsionamento.candidatos[0] = { ...p.impulsionamento.candidatos[0], estado: "PENDENTE", cronometroSegundos: null, verificadoEm: null };
+  assert.throws(() => validarTransicaoEtapasV2(a, p, agora), /já ativo/);
+});

@@ -33,6 +33,11 @@ Usar somente o calendário de divulgação do mês atual em America/Sao_Paulo,
 impulsionamento exige fonte atual e verificação recente. Checkpoint antigo sem
 origem recebe falha explícita antes de novas ações, preservando o histórico.
 
+O orçamento permanece acumulado ao alternar PREPARAR e EXECUTAR de leitura;
+uma simples troca de fase não zera contadores nem concede outro timeout completo.
+Uma resolução aceita por checkpoint fica registrada pelo servidor, para não cobrar
+novamente a mesma fase ao finalizar.
+
 Os campos de orçamento pertencem ao servidor: `preparacaoInicioEm` e
 `preparacaoFases`. Cinco minutos corridos, incluindo esperas, ou três fases sem
 resolver candidato encerram com FALHA_FINAL e exigem retomada manual. O timeout
@@ -47,7 +52,9 @@ conclusão exige pendência, nunca declaração de fonte esgotada. O máximo com
 continua quatro anúncios distintos conforme vagas, com cronômetro observado.
 
 `impulsionamentoLiberadoEm` na rotina preserva o intervalo conservador entre lotes
-sem depender do histórico. Novas confirmações prorrogam-no em quatro horas;
+sem depender do histórico. Novas confirmações atualizam-no na mesma transação
+da primeira persistência, tanto por checkpoint como por finalização, preservando
+um intervalo maior já existente. Repetir a confirmação não o prorroga novamente;
 continuações do mesmo lote preservam confirmações e o limite original.
 
 ## Limpeza inicial de histórico
@@ -100,3 +107,10 @@ com temas claro/escuro e dados simulados. Não houve impulsionamento real.
 
 A aplicação publica pelo pipeline da Vercel. A atualização e a versão do consumidor
 na VM precisam ser confirmadas separadamente antes de liberar o navegador.
+
+A revisão acrescentou regressões para orçamento preservado em EXECUTAR de leitura,
+intervalo registrado por checkpoint sem dupla prorrogação e anúncio já ativo que
+não pode voltar a pendente. A suíte serial passou com 359 testes e um opcional
+ignorado; o caso adicional de monotonicidade também passou. Build, TypeScript e
+lint passaram. A versão em revisão não acrescenta migrations ou polling; uma
+consulta limitada por reserva identifica resolução já persistida no checkpoint.

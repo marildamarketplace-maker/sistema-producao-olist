@@ -10,7 +10,7 @@ import { notificarFimV2 } from "./notificacao-v2";
 import { encerrarFaseV2 } from "./encerramento-fase-v2";
 import { persistirFaseEtapasV2 } from "./fila-etapas-v2";
 import { CAPACIDADES_CONSUMIDOR_V2, checkpointDoFluxoV2, fluxosSuportadosV2, trabalhoEtapasV2Schema, type OperacaoConsumidorV2, type RespostaConfiguracaoConsumidorV2 } from "./protocolo-fluxos-v2";
-import { checkpointInicialEtapasV2, etapaPendenteV2, faseAtualEtapasV2, fluxoEtapasV2Schema, hashProgressoEtapasV2, resumoEtapasV2 } from "./etapas-v2";
+import { checkpointInicialEtapasV2, etapaPendenteV2, faseMutanteEtapasV2, faseAtualEtapasV2, fluxoEtapasV2Schema, hashProgressoEtapasV2, resumoEtapasV2 } from "./etapas-v2";
 import {
   checkpointV2Schema, LIMITES_V2, respostaFaseV2Schema, trabalhoV2Schema,
   validarTransicaoCheckpointV2, validarConclusaoFaseV2, verificarPrazoEscritaV2, versoesTrabalhoV2Schema,
@@ -120,8 +120,8 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
         await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { status: "QUARENTENA" } });
         return vazia;
       }
-      const preparandoShopee = cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && cp.fase === "PREPARAR";
-      const legadoSemFonte = preparandoShopee && cp.objetivo !== null && !cp.impulsionamento.fonte.calendario;
+      const preparandoShopee = cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && (cp.fase === "PREPARAR" || cp.fase === "EXECUTAR" && !faseMutanteEtapasV2(cp));
+      const legadoSemFonte = cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && cp.fase === "PREPARAR" && cp.objetivo !== null && !cp.impulsionamento.fonte.calendario;
       const restante = preparandoShopee ? restantePreparacao(ex, agora) : LIMITES_V2.timeoutFaseMs;
       const rotina = ex.fluxo === "SHOPEE_IMPULSIONAMENTO" ? await tx.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: ex.rotinaId }, select: { impulsionamentoLiberadoEm: true } }) : null;
       const semConfirmacoes = cp.versao === 2 && cp.impulsionamento && !cp.impulsionamento.candidatos.some(c => c.estado === "CONFIRMADO");
@@ -152,8 +152,8 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
       const reservaAte = new Date(agora.getTime() + prazoReservaMs);
       await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: {
         status: "EM_EXECUCAO", reserva, reservaAte, worker: escopo.id,
-        preparacaoInicioEm: preparandoShopee ? ex.preparacaoInicioEm ?? agora : null,
-        preparacaoFases: preparandoShopee ? ex.preparacaoFases : 0,
+        preparacaoInicioEm: preparandoShopee ? ex.preparacaoInicioEm ?? agora : ex.preparacaoInicioEm,
+        preparacaoFases: ex.preparacaoFases,
         checkpointV2: json(cp), resumoV2: json(resumir()), versoesV2: json(versoes),
         iniciadaV2: ex.iniciadaV2 ?? agora, fasesV2: { increment: 1 }, hashInicioV2: cp.versao === 1 ? progresso(cp) : hashProgressoEtapasV2(cp),
       } });

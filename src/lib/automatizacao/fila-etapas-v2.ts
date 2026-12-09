@@ -1,3 +1,5 @@
+import { registrarIntervaloImpulsionamento } from "./intervalo-impulsionamento";
+import { resolveuCandidato } from "./preparacao-impulsionamento";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type ExecucaoAutomatizacao, type TentativaAutomatizacao } from "@prisma/client";
 import { z } from "zod";
@@ -82,13 +84,16 @@ export async function persistirFaseEtapasV2(o: {
   }
   const revisao = ex.revisaoCheckpoint + 1;
   if (op.acao === "checkpoint") {
+    const resolveu = resolveuCandidato(anterior, proximo);
+    await registrarIntervaloImpulsionamento(tx, ex, anterior, proximo, agora);
     await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: {
       checkpointV2: json(proximo), resumoV2: json(resumoEtapasV2(proximo, revisao)), revisaoCheckpoint: revisao,
+      ...(resolveu ? { preparacaoInicioEm: agora, preparacaoFases: 0 } : {}),
     } });
-    await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "CHECKPOINT", dados: json({ fase: proximo.fase, revisao }) } });
+    await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "CHECKPOINT", dados: json({ fase: proximo.fase, revisao, resolucao: resolveu }) } });
     return { ok: true as const, revisao };
   }
-  return encerrarFaseV2({ tx, ex, tentativa, escopo, op, agora, faseExecutada: fase, intencao, anterior, proximo, exigirTrilhaCompleta: true, reconciliacaoConcluida,
+  return encerrarFaseV2({ tx, ex, tentativa, escopo, op, agora, faseExecutada: fase, intencao, anterior, proximo, exigirTrilhaCompleta: true, reconciliacaoConcluida, preparacaoShopee: fase === "PREPARAR" || fase === "EXECUTAR" && atual?.tipo !== "MUTACAO",
     progresso: hashProgressoEtapasV2, reconciliar: cp => reconciliarEtapasV2(cp, null), resumo: resumoEtapasV2,
     validarConclusao: () => validarConclusaoEtapasV2(respostaEtapasV2Schema.parse({ desfecho: op.desfecho, checkpoint: proximo,
       resultado: op.resultado, resumoWhatsapp: op.resumoWhatsapp, formularioSalvo: true, evidencia: null }), agora),

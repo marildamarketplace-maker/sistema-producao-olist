@@ -190,6 +190,7 @@ export function validarTransicaoEtapasV2(anterior: CheckpointEtapasV2, proximo: 
       if (c.saldoERP !== atual.saldoERP && (faseAtualEtapasV2(anterior) !== "PREPARAR" || !recente(proximo.ultimaVerificacaoEm, agora))) throw new Error("Saldo ERP alterado exige preparação com nova leitura atual.");
       if (c.estado === "INELEGIVEL" && atual.estado !== "INELEGIVEL") throw new Error("Descarte comprovado não pode voltar a pendente.");
       if (c.estado === "JA_ATIVO" && atual.estado === "CONFIRMADO") throw new Error("Impulsionamento anterior não pode ser atribuído à execução atual.");
+      if (c.estado === "JA_ATIVO" && atual.estado !== "JA_ATIVO") throw new Error("Anúncio já ativo permanece encerrado para este lote.");
       if (c.verificadoEm && atual.verificadoEm && new Date(atual.verificadoEm) < new Date(c.verificadoEm)) throw new Error("A observação do candidato não pode regredir.");
     }
     const novos = p.candidatos.filter(c => c.estado === "CONFIRMADO" && a.candidatos.find(x => x.sku === c.sku)?.estado !== "CONFIRMADO");

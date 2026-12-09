@@ -1,3 +1,4 @@
+import { periodoCalendario } from "../src/lib/automatizacao/preparacao-impulsionamento";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -199,6 +200,45 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     await c.reservar();
     await assert.rejects(limparHistoricoRotinas(c.aplicativoId, { confirmarChamadasEncerradas: true, corte: new Date(), revisaoEsperada: revisaoHistorico([ex.id]) }, db), /chamada, reserva ou intenção/);
     assert.equal(await db.execucaoAutomatizacao.count({ where: { id: ex.id } }), 1);
+  });
+
+  await t.test("leitura EXECUTAR preserva e esgota orçamento sem resolver vínculo", async () => {
+    const f = await cenario();
+    const inicial = checkpointInicialEtapasV2("SHOPEE_IMPULSIONAMENTO", new Date());
+    const cp = checkpointEtapasV2Schema.parse({ ...inicial, fase: "EXECUTAR", objetivo: "Conferir fonte", criteriosConclusao: ["Cronômetro"], plano: [etapa("LEITURA")], reconciliacaoObrigatoria: false, ultimaVerificacaoEm: new Date().toISOString() });
+    const ex = await f.criar("SHOPEE_IMPULSIONAMENTO", { cp });
+    await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { preparacaoInicioEm: new Date(Date.now()-120_000), preparacaoFases: 2 } });
+    const w = trabalhoEtapasV2Schema.parse((await f.reservar()).trabalho);
+    const salvo = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+    assert.ok(w.timeoutMs <= 180_000 && w.timeoutMs > 170_000);
+    assert.ok(salvo.preparacaoInicioEm);
+    assert.equal(salvo.preparacaoFases, 2);
+    await f.observar(w);
+    const now = new Date().toISOString();
+    const lido = checkpointEtapasV2Schema.parse({ ...w.checkpoint, fase: "PREPARAR", ultimaVerificacaoEm: now, plano: [{ ...w.checkpoint.plano[0], estado: "CONFIRMADA", evidencia: "Fonte lida sem vínculo", confirmadoEm: now }] });
+    assert.equal((await f.finalizar(w, lido, "CONTINUAR")).status, "FALHA_FINAL");
+    assert.equal(w.checkpoint.impulsionamento?.candidatos.length, 0);
+  });
+  await t.test("checkpoint confirma intervalo atomicamente e finalizar não o prorroga novamente", async () => {
+    const f = await cenario();
+    const inicial = checkpointInicialEtapasV2("SHOPEE_IMPULSIONAMENTO", new Date());
+    const cp = checkpointEtapasV2Schema.parse({ ...inicial, fase: "EXECUTAR", objetivo: "Impulsionar com prova", criteriosConclusao: ["Cronômetro"], plano: [etapa("MUTACAO")], reconciliacaoObrigatoria: false, ultimaVerificacaoEm: new Date().toISOString(), impulsionamento: { limite: 4, fonte: { calendario: { origem: "CALENDARIO_DIVULGACAO", ...periodoCalendario(new Date()), atualizadoEm: new Date().toISOString() }, pagina: 1, paginasLidas: [1], coberturaCompleta: false, esgotada: false }, candidatos: [{ sku: "6629-F", estampa: "6629", saldoERP: 30, ordemERP: 0, anuncioId: "12345", estado: "PENDENTE", motivo: null, cronometroSegundos: null, verificadoEm: null }], vagasEsgotadas: false, vagasVerificadasEm: null } });
+    const ex = await f.criar("SHOPEE_IMPULSIONAMENTO", { cp });
+    const w = trabalhoEtapasV2Schema.parse((await f.reservar()).trabalho);
+    const idOperacao = randomUUID();
+    await f.enviar({ protocolo: 2, acao: "intencao", reserva: w.reserva, revisaoEsperada: w.revisao, idOperacao, tipo: "EXECUTAR_ETAPA", recurso: { fluxo: "SHOPEE_IMPULSIONAMENTO", etapaId: cp.plano[0].id, chaveAlvo: "12345" } });
+    await f.observar(w);
+    const now = new Date().toISOString();
+    if (!cp.impulsionamento) throw Error("fixture");
+    const confirmado = checkpointEtapasV2Schema.parse({ ...cp, fase: "VERIFICAR", ultimaVerificacaoEm: now, plano: [{ ...cp.plano[0], estado: "CONFIRMADA", evidencia: "Cronômetro observado", confirmadoEm: now }], impulsionamento: { ...cp.impulsionamento, candidatos: [{ ...cp.impulsionamento.candidatos[0], estado: "CONFIRMADO", cronometroSegundos: 14390, verificadoEm: now }] } });
+    const ack = await f.enviar({ protocolo: 2, acao: "checkpoint", reserva: w.reserva, revisaoEsperada: w.revisao, checkpoint: confirmado });
+    const primeiro = await db.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: ex.rotinaId } });
+    assert.ok(primeiro.impulsionamentoLiberadoEm && primeiro.impulsionamentoLiberadoEm > new Date(Date.now()+14_390_000));
+    await f.finalizar(w, null, "CONTINUAR", ack.revisao, idOperacao);
+    const r = await db.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: ex.rotinaId } });
+    assert.deepEqual(r.impulsionamentoLiberadoEm, primeiro.impulsionamentoLiberadoEm);
+    const salvo = checkpointEtapasV2Schema.parse((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } })).checkpointV2);
+    assert.equal(salvo.impulsionamento?.candidatos[0].estado, "CONFIRMADO");
   });
 
   await t.test("CHECK aceita os três fluxos e V1; rejeita motor/fluxo incompatível e conserva JSONB e exclusividade", async () => {

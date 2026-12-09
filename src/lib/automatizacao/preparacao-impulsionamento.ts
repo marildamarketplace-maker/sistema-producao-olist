@@ -13,7 +13,7 @@ export function resolveuCandidato(anterior: CheckpointEtapasV2, proximo: Checkpo
   if (!anterior.impulsionamento || !proximo.impulsionamento) return false;
   return proximo.impulsionamento.candidatos.some(c => {
     const a = anterior.impulsionamento!.candidatos.find(p => p.sku === c.sku);
-    return (!a?.anuncioId && !!c.anuncioId) || (c.estado === "INELEGIVEL" && (!a || a.estado === "PENDENTE"));
+    return (!a?.anuncioId && !!c.anuncioId) || (["INELEGIVEL", "JA_ATIVO", "CONFIRMADO"].includes(c.estado) && (!a || a.estado === "PENDENTE"));
   });
 }
 export function periodoCalendario(agora: Date) {

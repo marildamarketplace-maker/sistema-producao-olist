@@ -1,3 +1,4 @@
+import { registrarIntervaloImpulsionamento } from "./intervalo-impulsionamento";
 import { checkpointEtapasV2Schema } from "./etapas-v2";
 import { resolveuCandidato, restantePreparacao, MOTIVO_LIMITE_PREPARACAO } from "./preparacao-impulsionamento";
 import { Prisma, type ExecucaoAutomatizacao, type TentativaAutomatizacao } from "@prisma/client";
@@ -19,6 +20,7 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   resumo: (cp: C, revisao: number, pendencia: string | null) => unknown;
   validarConclusao: () => void;
   exigirTrilhaCompleta?: boolean;
+  preparacaoShopee?: boolean;
   reconciliacaoConcluida?: boolean;
 }) {
   const { tx, ex, op, agora, escopo, tentativa, faseExecutada, intencao, anterior, proximo } = o;
@@ -55,10 +57,13 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   }
   const cpAntes = ex.fluxo === "SHOPEE_IMPULSIONAMENTO" ? checkpointEtapasV2Schema.parse(anterior) : null;
   const cpDepois = cpAntes ? checkpointEtapasV2Schema.parse(proximo) : null;
-  const resolveu = !!cpAntes && !!cpDepois && resolveuCandidato(cpAntes, cpDepois);
-  const emPreparacao = !!cpAntes && faseExecutada === "PREPARAR";
-  const preparacaoFases = emPreparacao ? resolveu ? 0 : ex.preparacaoFases + 1 : ex.preparacaoFases;
-  const preparacaoInicioEm = emPreparacao ? resolveu ? null : ex.preparacaoInicioEm ?? tentativa.iniciadaEm : ex.preparacaoInicioEm;
+  const emPreparacao = !!cpAntes && (o.preparacaoShopee ?? faseExecutada === "PREPARAR");
+  const resolucaoPersistida = emPreparacao ? await tx.eventoAutomatizacaoV2.findFirst({ where: {
+    execucaoId: ex.id, reserva: op.reserva, tipo: "CHECKPOINT", dados: { path: ["resolucao"], equals: true },
+  }, select: { id: true } }) : null;
+  const resolveu = !!cpAntes && !!cpDepois && (resolveuCandidato(cpAntes, cpDepois) || !!resolucaoPersistida);
+  const preparacaoFases = resolveu ? 0 : emPreparacao ? ex.preparacaoFases + 1 : ex.preparacaoFases;
+  const preparacaoInicioEm = resolveu ? null : emPreparacao ? ex.preparacaoInicioEm ?? tentativa.iniciadaEm : ex.preparacaoInicioEm;
   const limitePreparacao = emPreparacao && (restantePreparacao(ex, agora) <= 0 || !resolveu && restantePreparacao({ preparacaoInicioEm, preparacaoFases }, agora) <= 0);
   const avancou = o.progresso(proximo) !== (ex.hashInicioV2 ?? o.progresso(anterior));
   // Falha técnica e a leitura obrigatória de recuperação usam o orçamento de
@@ -93,9 +98,7 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   } });
   await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva,
     tipo: "FASE_ENCERRADA", dados: json({ fase: checkpoint.fase, revisao, motivo: status, idOperacao: op.idOperacao }) } });
-  if (cpAntes?.impulsionamento && cpDepois?.impulsionamento && cpDepois.impulsionamento.candidatos.some(c => c.estado === "CONFIRMADO" && !cpAntes.impulsionamento!.candidatos.some(a => a.anuncioId === c.anuncioId && a.estado === "CONFIRMADO"))) {
-    await tx.rotinaAutomatizacao.update({ where: { id: ex.rotinaId }, data: { impulsionamentoLiberadoEm: new Date(agora.getTime() + 14_400_000) } });
-  }
+  if (cpAntes && cpDepois) await registrarIntervaloImpulsionamento(tx, ex, cpAntes, cpDepois, agora);
   await notificarFimV2(tx, escopo.aplicativoId, ex.rotinaId, op.reserva, status, resultadoFinal, resumoFinal, tentativa.iniciadaEm);
   return { ok: true as const, revisao, status };
 }
