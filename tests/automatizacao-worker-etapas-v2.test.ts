@@ -106,7 +106,7 @@ test("impulsionamento registra intenção e hash antes de executar uma ação e 
       assert.ok(f.chamadas[1].acao === "eventos");
       assert.equal(f.chamadas[1].eventos[0].tipo === "fase_preparada" && f.chamadas[1].eventos[0].hashPromptFase, createHash("sha256").update(prompt).digest("hex"));
       assert.match(prompt, /Mais → Impulsionar Agora/); assert.match(prompt, /saldo individual/); assert.match(prompt, /código exato da estampa/);
-      assert.doesNotMatch(prompt, /Não use dashboard|período permanece FUTURO|Aplique exatamente 15%/);
+      assert.doesNotMatch(prompt, /período permanece FUTURO|Aplique exatamente 15%/);
       conferir(onEvento); onEvento({ tipo: "turno_concluido" }); return resposta(confirmar(cp));
     } });
   assert.equal(executadas, 1);
@@ -132,9 +132,12 @@ test("intenção recusada impede o executor e não inventa prova de operação e
 
 test("desconto/estoque de oferta não são impostos pelo prompt de impulsionamento", () => {
   const prompt = promptEtapasV2(trabalho(checkpoint("SHOPEE_IMPULSIONAMENTO")));
-  assert.match(prompt, /dashboard do ERP/); assert.match(prompt, /até QUATRO/); assert.match(prompt, /ZERO/);
-  assert.match(prompt, /Não some variantes/); assert.match(prompt, /não de candidatos examinados/);
-  assert.match(prompt, /prioridade GLOBAL/); assert.match(prompt, /primeira página/); assert.match(prompt, /conferir sua ordenação/);
+  assert.match(prompt, /calendario\/divulgacao\?mes=\{MES_ATUAL\}&etapa=divulgar&ordem=estoque_desc/); assert.match(prompt, /até QUATRO/); assert.match(prompt, /ZERO/);
+  assert.match(prompt, /não some variantes/); assert.match(prompt, /não de candidatos examinados/);
+  assert.match(prompt, /America\/Sao_Paulo/); assert.match(prompt, /mesmo se a aba já estiver aberta/);
+  assert.match(prompt, /Use Atualizar/); assert.match(prompt, /Não use dashboard/);
+  assert.match(prompt, /Se o mês mudou durante a retomada/);
+  assert.match(prompt, /preserve confirmações, intenções e o limite/);
   assert.match(prompt, /NUNCA use Anunciar/); assert.match(prompt, /cronômetro/);
   assert.doesNotMatch(prompt, /preço original ×0,85|estoque de campanha min|Use somente o calendário/);
 });

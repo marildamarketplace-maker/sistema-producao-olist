@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { Feedback, painel, secundario, TelaAutomatizacao, useAutomatizacaoApi } from "@/components/automatizacao/compartilhado";
+import { enderecoDetalhesExecucao } from "@/lib/automatizacao/historico-navegacao";
 
 import { dataHistorico, HistoricoExecucao, statusLabel, statusWhatsApp, type EventosHistorico, type ExecucaoHistorico, type TentativasHistorico } from "@/components/automatizacao/historico-execucao";
 
@@ -132,6 +133,7 @@ function HistoricoConteudo({ rotinaId, habilidadeId, mudarEscopo }: {
         <p className="font-medium">Nenhuma execução encontrada</p><p className="text-sm text-slate-500">Ajuste os filtros ou atualize o histórico para consultar novos registros.</p>
       </div>}
       {historico.execucoes.map((item) => <HistoricoExecucao key={item.id} item={item} podeIntervir={!!usuario?.podeIntervirAutomatizacao} ocupado={salvando || carregando}
+        detalhesHref={enderecoDetalhesExecucao(item.id)}
         onRetentar={(id, reenviar) => void retentar(id, reenviar ? "reenviar" : "retomar")}
         onAplicarAtual={(id) => void retentar(id, "aplicar_atual")}
         onCarregarEventos={(id, paginaEventos) => api<EventosHistorico>(`eventos?id=${encodeURIComponent(id)}&pagina=${paginaEventos}`)}

@@ -44,17 +44,24 @@ não apague o histórico nem invente confirmação.`,
 
 const impulsionamento = `REGRAS DO FLUXO SHOPEE_IMPULSIONAMENTO:
 Atue somente na loja meuryshop da Shopee e no ERP Meuryshop como fonte de seleção.
-Consulte Produtos parados em estoque no dashboard do ERP a cada execução elegível:
-https://sistema.meuryshop.com.br/dashboard . Preserve os filtros dessa seção.
+Em cada nova execução, calcule MES_ATUAL pela data atual em America/Sao_Paulo (1 a 12).
+Abra ou recarregue a página, mesmo se a aba já estiver aberta na URL correta:
+https://sistema.meuryshop.com.br/controle-midia/calendario/divulgacao?mes={MES_ATUAL}&etapa=divulgar&ordem=estoque_desc
+Substitua o marcador antes de navegar; confirme mês, etapa Divulgar, Maior estoque e
+fim do carregamento na interface. Use Atualizar para obter saldos atuais e voltar à
+primeira página. Não use dashboard nem Produtos parados em estoque como alternativa.
 O ERP é a ÚNICA fonte de saldo positivo e prioridade. Registre SKU completo, código da
-estampa, saldo individual e ordem da lista. Priorize maior saldo individual; desempate
-pela ordem do ERP. Não some variantes nem use estoque anunciado da Shopee para ordenar,
-selecionar ou descartar candidatos, mesmo que seja zero ou divergente.
-Antes de EXECUTAR, comprove a prioridade GLOBAL na seção do ERP: use a ordenação por
-saldo da própria seção, conferindo seu sentido, ou percorra páginas suficientes para
-demonstrar que nenhum candidato anterior tem saldo maior. Ler apenas a primeira página
-sem conferir sua ordenação não comprova prioridade global. Registre a leitura observada
-e mantenha o cursor para continuar a preparação antes de qualquer impulsionamento.
+estampa, saldo individual e posição global na lista. Preserve a ordem estoque_desc e
+os desempates exibidos pelo calendário; não some variantes nem use estoque da Shopee
+para ordenar, selecionar ou descartar candidatos, mesmo que seja zero ou divergente.
+Antes de EXECUTAR, comprove a ordenação decrescente na interface. Leia as páginas do
+calendário sob demanda, mantendo fonte.pagina e paginasLidas e sem varrer o catálogo.
+Registre mês, URL e instante da atualização na evidência de uma etapa LEITURA do plano,
+sem criar campos fora do schema. Nas retomadas, reconcilie ações confirmadas/incertas
+antes de continuar; nunca reutilize candidatos de outra execução sem leitura atual.
+Se o mês mudou durante a retomada, volte a PREPARAR e revalide somente os candidatos
+pendentes no calendário do mês atual; preserve confirmações, intenções e o limite do
+mesmo lote. Paginação antiga não comprova cobertura da nova consulta.
 Impulsione até QUATRO anúncios ativos distintos, conforme as vagas reais da interface.
 Na Shopee, busque pelo código exato da estampa, não pelo SKU completo da variante:
 6629-F pode localizar a estampa 6629. Confira identidade do produto, estampa exata,

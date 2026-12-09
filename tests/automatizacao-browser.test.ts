@@ -50,7 +50,8 @@ test("avaliações não dependem do ERP e consulta de estoque fica restrita às 
   assert.match(prompt, /Somente nas habilidades que exigem estoque ou prioridades do ERP/);
   assert.match(prompt, /Responder avaliações não depende de estoque nem de consulta ao ERP/);
   assert.match(prompt, /Não bloqueie respostas\na avaliações por indisponibilidade, login ou ausência de dados no ERP/);
-  assert.doesNotMatch(prompt, /Após o login, recarregue o dashboard e confira SKUs, saldos e prioridades atuais antes de agir/);
+  assert.match(prompt, /recarregue a página-fonte\ndefinida na habilidade/);
+  assert.doesNotMatch(prompt, /recarregue o dashboard/);
 });
 
 test("impulsionamento encerra normalmente por vagas esgotadas sem ocultar envios incertos", () => {

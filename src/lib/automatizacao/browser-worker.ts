@@ -89,8 +89,8 @@ Consulte o ERP Meuryshop (sistema.meuryshop.com.br) somente quando a habilidade 
 Quando necessário, reutilize uma única aba do ERP.
 Mantenha a aba do ERP aberta mesmo após concluir a consulta ou se houver login, MFA ou CAPTCHA.
 Não faça logout nem feche essa aba ao terminar. Deixe o operador autenticar nela sem disputar a sessão.
-Somente nas habilidades que exigem estoque ou prioridades do ERP, recarregue o dashboard
-e confira SKUs, saldos e prioridades atuais antes das ações que dependem desses dados;
+Somente nas habilidades que exigem estoque ou prioridades do ERP, recarregue a página-fonte
+definida na habilidade e confira SKUs, saldos e prioridades atuais antes de agir;
 nesses casos, não use dados antigos nem estoque do marketplace como substituto.
 Responder avaliações não depende de estoque nem de consulta ao ERP. Não bloqueie respostas
 a avaliações por indisponibilidade, login ou ausência de dados no ERP.

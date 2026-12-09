@@ -173,7 +173,7 @@ test("nova configuração respeita revisão, permissões e recusa metadados inv�
 
   await abrir("erroInicio");
   await avaliar(`${encerradas}.click();${conferido}.click();${iniciar}.click()`);
-  await ate(() => avaliar<boolean>('document.querySelector("article [role=alert]").textContent.includes("configuração mudou")'), "Conflito de revisão não apareceu");
+  await ate(() => avaliar<boolean>('document.querySelector("article [role=alert]")?.textContent.includes("configuração mudou") ?? false'), "Conflito de revisão não apareceu");
   assert.equal(await avaliar(`${iniciar} === undefined`), true);
   await avaliar(`${botao("Testar rotina")}.click()`);
   await ate(() => avaliar<boolean>(`${iniciar} !== undefined`), "Novo teste não recuperou o conflito");

@@ -12,8 +12,28 @@ import { ConflitoAutomatizacao, lerRecursoBrowser, trocarModoBrowser } from "@/l
 import { retomarExecucao } from "@/lib/automatizacao/retomada-execucao";
 import { iniciarConfiguracaoAtual } from "@/lib/automatizacao/iniciar-configuracao-atual";
 import { conflitoTesteRotinaSchema, iniciarConfiguracaoAtualSchema, type ConflitoTesteRotina } from "@/lib/automatizacao/teste-rotina-contrato";
+import type { Prisma } from "@prisma/client";
 
 type Contexto = { params: Promise<{ recurso: string }> };
+const camposExecucaoHistorico = {
+  id: true, status: true, tipo: true, previstoEm: true, motor: true, fluxo: true,
+  resumoV2: true, revisaoCheckpoint: true, origemId: true, substituidaPorId: true,
+  _count: { select: { tentativas: true } },
+  rotina: { select: { nome: true } },
+  versao: { select: { numero: true } },
+  tentativas: {
+    take: 10,
+    orderBy: [{ iniciadaEm: "desc" }, { id: "desc" }],
+    select: { id: true, iniciadaEm: true, encerradaEm: true, status: true, resultado: true,
+      avisos: { select: { notification: { select: { id: true, status: true } } } } },
+  },
+} satisfies Prisma.ExecucaoAutomatizacaoSelect;
+
+function serializarExecucaoHistorico<T extends { motor?: string; _count?: { tentativas: number }; tentativas?: unknown[] }>(execucao: T) {
+  const { _count, ...dados } = execucao;
+  return { ...dados, totalTentativas: _count?.tentativas ?? dados.tentativas?.length ?? 0, protocolo: dados.motor === "V2" ? 2 : null };
+}
+
 class ErroHttp extends Error {
   constructor(readonly status: number, message: string, readonly conflito?: ConflitoTesteRotina) { super(message); }
 }
@@ -62,6 +82,14 @@ export async function GET(request: Request, contexto: Contexto) {
     const { aplicativoId } = await autorizar(request);
     const { recurso } = await contexto.params;
     if (recurso === "recurso-browser") return Response.json(await lerRecursoBrowser(aplicativoId));
+    if (recurso === "execucao") {
+      const id = z.uuid().parse(new URL(request.url).searchParams.get("id"));
+      const execucao = await prisma.execucaoAutomatizacao.findFirst({
+        where: { id, aplicativoId }, select: { ...camposExecucaoHistorico, rotinaId: true },
+      });
+      if (!execucao) throw new ErroHttp(404, "Execução indisponível.");
+      return Response.json(serializarExecucaoHistorico(execucao), { headers: { "Cache-Control": "no-store" } });
+    }
     if (recurso === "tentativas") {
       const busca = new URL(request.url).searchParams;
       const id = z.uuid().parse(busca.get("id"));
@@ -129,19 +157,7 @@ export async function GET(request: Request, contexto: Contexto) {
           versao: filtros.habilidadeId ? { habilidadeId: filtros.habilidadeId } : undefined,
           status: filtros.status, tipo: filtros.tipo, previstoEm: periodo, tentativas: filtroAvisos },
         orderBy: [{ previstoEm: "desc" }, { id: "desc" }], skip: filtros.pagina * 25, take: 26,
-        select: {
-          id: true, status: true, tipo: true, previstoEm: true, motor: true, fluxo: true,
-          resumoV2: true, revisaoCheckpoint: true, origemId: true, substituidaPorId: true,
-          _count: { select: { tentativas: true } },
-          rotina: { select: { nome: true } },
-          versao: { select: { numero: true } },
-          tentativas: {
-            take: 10,
-            orderBy: [{ iniciadaEm: "desc" }, { id: "desc" }],
-            select: { id: true, iniciadaEm: true, encerradaEm: true, status: true, resultado: true,
-              avisos: { select: { notification: { select: { id: true, status: true } } } } },
-          },
-        },
+        select: camposExecucaoHistorico,
       }),
       filtros.habilidadeId ? Promise.resolve([]) : prisma.disparoAutomatizacao.findMany({
         // Disparos ignorados não têm uma versão executada para identificar a habilidade histórica.
@@ -150,7 +166,7 @@ export async function GET(request: Request, contexto: Contexto) {
         select: { rotina: { select: { nome: true } }, previstoEm: true, motivo: true },
       }),
     ]);
-    return Response.json({ execucoes: execucoes.slice(0, 25).map(({ _count, ...e }) => ({ ...e, totalTentativas: _count?.tentativas ?? e.tentativas?.length ?? 0, protocolo: e.motor === "V2" ? 2 : null })), disparos: filtros.habilidadeId ? [] : disparos.slice(0, 25), temMais: execucoes.length > 25 || (!filtros.habilidadeId && disparos.length > 25) });
+    return Response.json({ execucoes: execucoes.slice(0, 25).map(serializarExecucaoHistorico), disparos: filtros.habilidadeId ? [] : disparos.slice(0, 25), temMais: execucoes.length > 25 || (!filtros.habilidadeId && disparos.length > 25) });
   } catch (error) { return erro(error); }
 }
 

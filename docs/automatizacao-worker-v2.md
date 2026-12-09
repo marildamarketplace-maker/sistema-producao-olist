@@ -115,6 +115,23 @@ e erro acessíveis, controles de pelo menos 44 px e quebra de identificadores
 longos. Não há polling ou consulta adicional para produzir esse retorno: ele usa
 os campos pequenos da própria resposta do disparo.
 
+## Detalhes de uma execução
+
+No Histórico, **Ver detalhes** abre `/automatizacao/historico/<execucaoId>`.
+A URL identifica uma execução V1 ou V2 e preserva as seções abertas e as páginas
+selecionadas de tentativas e eventos. **Voltar ao Histórico** retorna à rotina.
+
+Use **Atualizar** ou F5 para consultar os dados novamente. O botão renova o resumo
+e os detalhes visíveis sem executar a rotina; falhas de consulta mantêm os dados
+anteriores identificados e permitem nova tentativa. A tela informa o horário da
+consulta do resumo em Brasília. Não há atualização periódica.
+
+O endpoint individual exige a mesma permissão de visualização do Histórico e
+consulta pelo ID e aplicativo. Busca somente os campos apresentados e as dez
+tentativas mais recentes; páginas adicionais de tentativas e eventos continuam
+sob demanda, com os limites existentes. Atualizar uma execução não recarrega
+a listagem do histórico nem os filtros de rotinas e habilidades.
+
 ## Persistência e fases de ofertas Shopee
 
 1. **Preparar:** conferir loja, acesso, ofertas existentes e período; consultar o

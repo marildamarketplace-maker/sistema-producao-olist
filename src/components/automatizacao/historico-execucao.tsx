@@ -1,9 +1,12 @@
-import React, { useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ResumoV2 } from "@/lib/automatizacao/protocolo-v2";
 import type { ResumoEtapasV2 } from "@/lib/automatizacao/etapas-v2";
 import type { FluxoRotinaV2 } from "@/lib/automatizacao/contrato";
 import { secundario } from "./estilos";
+import { LIMITE_PAGINA_HISTORICO, type VisualizacaoExecucaoHistorico } from "@/lib/automatizacao/historico-navegacao";
+
+export type { VisualizacaoExecucaoHistorico } from "@/lib/automatizacao/historico-navegacao";
 
 type ResumoEtapasHistorico = ResumoEtapasV2 & { etapaAtual?: string | null };
 
@@ -74,13 +77,24 @@ export function SituacaoHistorico({ status }: { status: string }) {
   </span>;
 }
 
-export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onAplicarAtual, onCarregarEventos, onCarregarTentativas }: {
+export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onAplicarAtual, onCarregarEventos, onCarregarTentativas, visualizacao, onVisualizacaoChange, atualizacao = 0, detalhesHref }: {
   item: ExecucaoHistorico; podeIntervir: boolean; ocupado: boolean;
   onRetentar: (id: string, reenviar?: boolean) => void;
   onAplicarAtual?: (id: string) => void;
   onCarregarEventos?: (id: string, pagina: number) => Promise<EventosHistorico>;
   onCarregarTentativas?: (id: string, pagina: number) => Promise<TentativasHistorico>;
+  visualizacao?: VisualizacaoExecucaoHistorico;
+  onVisualizacaoChange?: (visualizacao: VisualizacaoExecucaoHistorico) => void;
+  atualizacao?: number; detalhesHref?: string;
 }) {
+  const ultimaVisualizacao = useRef(visualizacao);
+  ultimaVisualizacao.current = visualizacao;
+  function mudarVisualizacao(alteracao: Partial<VisualizacaoExecucaoHistorico>) {
+    if (!ultimaVisualizacao.current || !onVisualizacaoChange) return;
+    const proxima = { ...ultimaVisualizacao.current, ...alteracao };
+    ultimaVisualizacao.current = proxima;
+    onVisualizacaoChange(proxima);
+  }
   const podeRetomar = podeIntervir && item.tipo !== "TESTE_ROTINA" && !item.substituidaPorId && ["FALHA_FINAL", "BLOQUEADA"].includes(item.status);
   const totalTentativas = item.totalTentativas ?? item.tentativas.length;
   const fluxo = item.resumoV2 && "fluxo" in item.resumoV2 ? item.resumoV2.fluxo : item.fluxo;
@@ -93,7 +107,9 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
           <p className="text-xs font-medium text-slate-500">{item.tipo === "TESTE_ROTINA" ? "Teste de rotina" : "Execução de rotina"}</p>
           <h3 className="break-words font-semibold text-slate-900">{item.rotina.nome}</h3>
         </div>
-        <div className="shrink-0"><SituacaoHistorico status={item.status} /></div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2"><SituacaoHistorico status={item.status} />
+          {detalhesHref && <Link href={detalhesHref} className={secundario}>Ver detalhes</Link>}
+        </div>
       </div>
       <dl className="grid gap-3 text-sm sm:grid-cols-3">
         <div><dt className="text-xs text-slate-500">Horário previsto · Brasília</dt><dd className="mt-1">{dataHistorico(item.previstoEm)}</dd></div>
@@ -116,8 +132,8 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
         </> : <p className="text-sm text-slate-600">O progresso ainda não foi registrado. Quantidades permanecem desconhecidas.</p>}
         <p className="text-xs text-slate-500">Atividade do processo e chamada de ferramenta não comprovam {porEtapas ? "conclusão do trabalho" : "produtos salvos"}. O progresso mostra apenas o que foi confirmado.</p>
       </section>}
-      {item.origemId && <p className="break-words text-sm text-slate-600 [overflow-wrap:anywhere]">Continuação vinculada à execução {item.origemId}.</p>}
-      {(item.status === "SUBSTITUIDA" || item.substituidaPorId) && <p className="break-words text-sm text-slate-600 [overflow-wrap:anywhere]">Esta execução foi substituída{item.substituidaPorId ? ` pela execução ${item.substituidaPorId}` : ""}. Acompanhe a continuação; a origem não pode ser retomada.</p>}
+      {item.origemId && <p className="break-words text-sm text-slate-600 [overflow-wrap:anywhere]">Continuação vinculada à execução <Link className="underline underline-offset-2" href={`/automatizacao/historico/${encodeURIComponent(item.origemId)}`}>{item.origemId}</Link>.</p>}
+      {(item.status === "SUBSTITUIDA" || item.substituidaPorId) && <p className="break-words text-sm text-slate-600 [overflow-wrap:anywhere]">Esta execução foi substituída{item.substituidaPorId && <> pela execução <Link className="underline underline-offset-2" href={`/automatizacao/historico/${encodeURIComponent(item.substituidaPorId)}`}>{item.substituidaPorId}</Link></>}. Acompanhe a continuação; a origem não pode ser retomada.</p>}
       {item.status === "QUARENTENA" && <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
         <p>O tempo limite não comprova o encerramento das chamadas. Confira na VM se ainda há alguma chamada ativa antes de liberar o navegador; o efeito remoto será reconciliado antes da retomada.</p>
         {podeIntervir && <Link href="/automatizacao/rotinas" className={`${secundario} w-fit`}>Conferir recurso do navegador</Link>}
@@ -129,43 +145,100 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
           <p className="text-xs text-slate-500">Cria uma continuação vinculada, com o mesmo motor, fluxo e contexto do trabalho. O servidor confere a compatibilidade do progresso.</p></div>}
       </div>}
     </div>
-    {item.motor === "V2" && onCarregarEventos && <EventosExecucao id={item.id} carregar={onCarregarEventos} />}
-    {totalTentativas > 0 && <TentativasExecucao key={`${item.id}:${totalTentativas}:${item.tentativas[0]?.id ?? item.tentativas[0]?.iniciadaEm ?? ""}`}
-      id={item.id} iniciais={item.tentativas} total={totalTentativas} carregar={onCarregarTentativas}
+    {item.motor === "V2" && onCarregarEventos && <EventosExecucao id={item.id} carregar={onCarregarEventos} atualizacao={atualizacao}
+      aberta={visualizacao?.eventosAbertos} paginaControlada={visualizacao?.paginaEventos}
+      onAberta={visualizacao && onVisualizacaoChange ? aberta => mudarVisualizacao({ eventosAbertos: aberta }) : undefined}
+      onPagina={visualizacao && onVisualizacaoChange ? pagina => mudarVisualizacao({ paginaEventos: pagina }) : undefined} />}
+    {totalTentativas > 0 && <TentativasExecucao key={visualizacao ? item.id : `${item.id}:${totalTentativas}:${item.tentativas[0]?.id ?? item.tentativas[0]?.iniciadaEm ?? ""}`}
+      id={item.id} iniciais={item.tentativas} total={totalTentativas} carregar={onCarregarTentativas} atualizacao={atualizacao}
+      aberta={visualizacao?.tentativasAbertas} paginaControlada={visualizacao?.paginaTentativas}
+      onAberta={visualizacao && onVisualizacaoChange ? aberta => mudarVisualizacao({ tentativasAbertas: aberta }) : undefined}
+      onPagina={visualizacao && onVisualizacaoChange ? pagina => mudarVisualizacao({ paginaTentativas: pagina }) : undefined}
       podeIntervir={podeIntervir} ocupado={ocupado} onRetentar={onRetentar} />}
   </article>;
 }
 
-function TentativasExecucao({ id, iniciais, total, carregar, podeIntervir, ocupado, onRetentar }: {
+type PaginaDetalhe<T> = { id: string; pagina: number; dados: T };
+
+/** Mantém o último resultado visível e invalida apenas a consulta superada. */
+function usePaginaDetalhe<T>({ id, pagina, aberta, atualizacao, carregar, consultarPagina = true }: {
+  id: string; pagina: number; aberta: boolean; atualizacao: number;
+  carregar?: (id: string, pagina: number) => Promise<T>; consultarPagina?: boolean;
+}) {
+  const [resultado, setResultado] = useState<PaginaDetalhe<T> | null>(null);
+  const [carregando, setCarregando] = useState(false);
+  const [erro, setErro] = useState("");
+  const [pedido, setPedido] = useState(0);
+  const consulta = useRef(0);
+  const ultimaValida = useRef<string | null>(null);
+  const atualizar = useCallback(() => setPedido(anterior => anterior + 1), []);
+
+  useEffect(() => {
+    const atual = ++consulta.current;
+    let ativa = true;
+    if (!aberta || !consultarPagina || !carregar) {
+      setCarregando(false);
+      if (!consultarPagina) setErro("");
+      return;
+    }
+    const chave = `${id}:${pagina}:${atualizacao}:${pedido}`;
+    if (ultimaValida.current === chave) { setCarregando(false); setErro(""); return; }
+    setCarregando(true);
+    setErro("");
+    void carregar(id, pagina).then(dados => {
+      if (!ativa || atual !== consulta.current) return;
+      ultimaValida.current = chave;
+      setResultado({ id, pagina, dados });
+    }).catch(error => {
+      if (ativa && atual === consulta.current) setErro(error instanceof Error ? error.message : "Não foi possível atualizar os detalhes.");
+    }).finally(() => {
+      if (ativa && atual === consulta.current) setCarregando(false);
+    });
+    return () => { ativa = false; };
+  }, [id, pagina, aberta, atualizacao, carregar, consultarPagina, pedido]);
+
+  return { resultado: resultado?.id === id ? resultado : null, carregando, erro, atualizar };
+}
+
+type ControleDetalhe = {
+  aberta?: boolean; paginaControlada?: number; atualizacao: number;
+  onAberta?: (aberta: boolean) => void; onPagina?: (pagina: number) => void;
+};
+
+function TentativasExecucao({ id, iniciais, total, carregar, podeIntervir, ocupado, onRetentar,
+  aberta, paginaControlada, atualizacao, onAberta, onPagina }: {
   id: string; iniciais: TentativaHistorico[]; total: number;
   carregar?: (id: string, pagina: number) => Promise<TentativasHistorico>;
   podeIntervir: boolean; ocupado: boolean; onRetentar: (id: string, reenviar?: boolean) => void;
-}) {
-  const [dados, setDados] = useState<TentativasHistorico | null>(null);
-  const [pagina, setPagina] = useState(0);
-  const [carregando, setCarregando] = useState(false);
-  const [erro, setErro] = useState("");
-  const emConsulta = useRef(false);
-  const tentativas = dados?.tentativas ?? iniciais;
-  const quantidade = dados?.totalTentativas ?? total;
-  const temMais = dados?.temMais ?? total > iniciais.length;
-  async function consultar(proxima: number) {
-    if (!carregar || emConsulta.current) return;
-    emConsulta.current = true;
-    setCarregando(true); setErro("");
-    try { const resposta = await carregar(id, proxima); setDados(resposta); setPagina(proxima); }
-    catch (error) { setErro(error instanceof Error ? error.message : "Não foi possível carregar as tentativas."); }
-    finally { emConsulta.current = false; setCarregando(false); }
+} & ControleDetalhe) {
+  const [paginaLocal, setPaginaLocal] = useState(0);
+  const [abertaLocal, setAbertaLocal] = useState(false);
+  const pagina = paginaControlada ?? paginaLocal;
+  const { resultado, carregando, erro, atualizar } = usePaginaDetalhe({ id, pagina, atualizacao,
+    aberta: aberta ?? abertaLocal, carregar, consultarPagina: pagina !== 0 });
+  const dados = resultado?.dados;
+  const tentativas = pagina === 0 ? iniciais : dados?.tentativas ?? iniciais;
+  const paginaExibida = pagina === 0 ? 0 : resultado?.pagina ?? 0;
+  const quantidade = pagina === 0 ? total : dados?.totalTentativas ?? total;
+  const temMais = pagina === 0 ? total > iniciais.length : dados?.temMais ?? total > iniciais.length;
+  function mudarPagina(proxima: number) {
+    if (pagina === proxima) atualizar();
+    else if (onPagina) onPagina(proxima);
+    else setPaginaLocal(proxima);
   }
-  return <details className="group border-t border-slate-200">
+  return <details className="group border-t border-slate-200" open={aberta} onToggle={evento => {
+    const valor = evento.currentTarget.open;
+    if (aberta !== undefined) { if (valor !== aberta) onAberta?.(valor); }
+    else setAbertaLocal(valor);
+  }}>
       <summary className="min-h-11 cursor-pointer px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-offset-[-2px]">Ver tentativas, resultados e WhatsApp ({quantidade})</summary>
       <div aria-busy={carregando}>
       {carregando && <p role="status" className="px-5 pt-4 text-sm">Carregando tentativas…</p>}
-      {erro && <p role="alert" className="px-5 pt-4 text-sm text-red-700">{erro} Use os controles abaixo para tentar novamente.</p>}
+      {erro && <p role="alert" className="px-5 pt-4 text-sm text-red-700">{erro} Os dados anteriores foram mantidos e podem estar desatualizados. Use os controles abaixo para tentar novamente.</p>}
       <ol className="space-y-4 border-t border-slate-200 bg-slate-50 p-4 sm:p-5" aria-label="Tentativas, mais recentes primeiro">
         {tentativas.map((tentativa, indice) => <li key={tentativa.id ?? `${tentativa.iniciadaEm}-${indice}`} className="min-w-0 space-y-4 rounded-lg border border-slate-200 bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-sm font-semibold">Tentativa {quantidade - pagina * 10 - indice}{pagina === 0 && indice === 0 && <span className="ml-2 text-xs font-normal text-slate-500">Mais recente</span>}</h4>
+            <h4 className="text-sm font-semibold">Tentativa {quantidade - paginaExibida * 10 - indice}{paginaExibida === 0 && indice === 0 && <span className="ml-2 text-xs font-normal text-slate-500">Mais recente</span>}</h4>
             <SituacaoHistorico status={tentativa.status} />
           </div>
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -188,54 +261,50 @@ function TentativasExecucao({ id, iniciais, total, carregar, podeIntervir, ocupa
         </li>)}
       </ol>
       {carregar && quantidade > 10 && <nav aria-label="Paginação das tentativas" className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-4 sm:px-5">
-        <button type="button" className={secundario} disabled={carregando || pagina === 0} onClick={() => void consultar(pagina - 1)}>Tentativas mais recentes</button>
-        <span className="text-sm">Página de tentativas {pagina + 1} · {quantidade} no total</span>
-        <button type="button" className={secundario} disabled={carregando || !temMais} onClick={() => void consultar(pagina + 1)}>Tentativas anteriores</button>
+        <button type="button" className={secundario} disabled={carregando || paginaExibida === 0} onClick={() => mudarPagina(paginaExibida - 1)}>Tentativas mais recentes</button>
+        <span className="text-sm">Página de tentativas {paginaExibida + 1} · {quantidade} no total</span>
+        <button type="button" className={secundario} disabled={carregando || !temMais || paginaExibida >= LIMITE_PAGINA_HISTORICO} onClick={() => mudarPagina(paginaExibida + 1)}>Tentativas anteriores</button>
       </nav>}
       </div>
     </details>;
 }
 
-function EventosExecucao({ id, carregar }: { id: string; carregar: (id: string, pagina: number) => Promise<EventosHistorico> }) {
-  const [dados, setDados] = useState<EventosHistorico | null>(null);
-  const [pagina, setPagina] = useState(0);
-  const [carregando, setCarregando] = useState(false);
-  const [erro, setErro] = useState("");
-  const consulta = useRef(0);
-  const iniciada = useRef(false);
-
-  async function consultar(proxima: number) {
-    if (carregando) return;
-    const atual = ++consulta.current;
-    setCarregando(true);
-    setErro("");
-    try {
-      const resposta = await carregar(id, proxima);
-      if (atual !== consulta.current) return;
-      setDados(resposta);
-      setPagina(proxima);
-    } catch (error) { if (atual === consulta.current) setErro(error instanceof Error ? error.message : "Não foi possível carregar os eventos."); }
-    finally { if (atual === consulta.current) setCarregando(false); }
+function EventosExecucao({ id, carregar, aberta, paginaControlada, atualizacao, onAberta, onPagina }: {
+  id: string; carregar: (id: string, pagina: number) => Promise<EventosHistorico>;
+} & ControleDetalhe) {
+  const [paginaLocal, setPaginaLocal] = useState(0);
+  const [abertaLocal, setAbertaLocal] = useState(false);
+  const pagina = paginaControlada ?? paginaLocal;
+  const { resultado, carregando, erro, atualizar } = usePaginaDetalhe({ id, pagina, atualizacao,
+    aberta: aberta ?? abertaLocal, carregar });
+  const dados = resultado?.dados;
+  const paginaExibida = resultado?.pagina ?? pagina;
+  function mudarPagina(proxima: number) {
+    if (pagina === proxima) atualizar();
+    else if (onPagina) onPagina(proxima);
+    else setPaginaLocal(proxima);
   }
 
-  return <details className="border-t border-slate-200" onToggle={(evento) => {
-    if (evento.currentTarget.open && !iniciada.current) { iniciada.current = true; void consultar(0); }
+  return <details className="border-t border-slate-200" open={aberta} onToggle={evento => {
+    const valor = evento.currentTarget.open;
+    if (aberta !== undefined) { if (valor !== aberta) onAberta?.(valor); }
+    else setAbertaLocal(valor);
   }}>
     <summary className="min-h-11 cursor-pointer px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-offset-[-2px]">Ver eventos da execução por etapas</summary>
     <div className="space-y-3 border-t border-slate-200 bg-slate-50 p-4 sm:p-5" aria-busy={carregando}>
       <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-500">Eventos consultados sob demanda, em páginas limitadas.</p>
-        <button type="button" className={secundario} disabled={carregando} onClick={() => void consultar(pagina)}>Atualizar eventos</button></div>
+        <button type="button" className={secundario} disabled={carregando} onClick={atualizar}>Atualizar eventos</button></div>
       {carregando && <p role="status" className="text-sm">Carregando eventos…</p>}
-      {erro && <p role="alert" className="text-sm text-red-700">{erro}</p>}
+      {erro && <p role="alert" className="text-sm text-red-700">{erro} Os dados anteriores foram mantidos e podem estar desatualizados.</p>}
       {dados && !dados.eventos.length && <p className="text-sm text-slate-600">Nenhum evento registrado nesta página.</p>}
       {dados && <ol className="space-y-3" aria-label="Eventos da execução">{dados.eventos.map((evento) => <li key={evento.id} className="min-w-0 space-y-2 rounded-md border border-slate-200 bg-white p-3">
         <p className="break-words text-sm font-medium">{evento.tipo}</p><p className="text-xs text-slate-500">{dataHistorico(evento.criadoEm)}</p>
         <dl className="grid gap-2 text-sm sm:grid-cols-2">{detalhesEventoPermitidos(evento.dados).map((campo) => <div key={campo.nome} className="min-w-0"><dt className="text-xs text-slate-500">{campo.nome}</dt><dd className="break-words [overflow-wrap:anywhere]">{campo.valor}</dd></div>)}</dl>
       </li>)}</ol>}
       {dados && <nav aria-label="Paginação dos eventos" className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" className={secundario} disabled={carregando || pagina === 0} onClick={() => void consultar(pagina - 1)}>Eventos anteriores</button>
-        <span className="text-sm">Página de eventos {pagina + 1}</span>
-        <button type="button" className={secundario} disabled={carregando || !dados.temMais} onClick={() => void consultar(pagina + 1)}>Próximos eventos</button>
+        <button type="button" className={secundario} disabled={carregando || paginaExibida === 0} onClick={() => mudarPagina(paginaExibida - 1)}>Eventos anteriores</button>
+        <span className="text-sm">Página de eventos {paginaExibida + 1}</span>
+        <button type="button" className={secundario} disabled={carregando || !dados.temMais || paginaExibida >= LIMITE_PAGINA_HISTORICO} onClick={() => mudarPagina(paginaExibida + 1)}>Próximos eventos</button>
       </nav>}
     </div>
   </details>;
