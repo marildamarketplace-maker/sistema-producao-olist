@@ -8,9 +8,10 @@ import { executarCodexCli } from "@/services/image-analysis/executarCodexCli";
 import { ambienteWorkerCodex } from "./ambiente-worker-codex";
 import { configurarBrowserWorker } from "./browser-worker";
 import { criarClienteFilaWorker } from "./cliente-fila-worker";
-import { respostaConfiguracaoV2Schema } from "./protocolo-v2";
+import { CAPACIDADES_CONSUMIDOR_V2, respostaConfiguracaoConsumidorV2Schema } from "./protocolo-fluxos-v2";
 import { validarMcpWorkerV2 } from "./validar-mcp-worker-v2";
-import { configurarConsumidorV2, resolverTokenWorkerV2, type ApiWorkerV2 } from "./worker-v2";
+import { configurarConsumidorV2, resolverTokenWorkerV2 } from "./worker-v2";
+import type { ApiEtapasV2 } from "./worker-etapas-v2";
 
 const mensagens = {
   ARGUMENTOS: "Use o iniciador V2 sem argumentos para executar, ou com --validar para conferir a configuração sem consumir tarefas.",
@@ -77,7 +78,7 @@ export async function prepararWorkerV2(opcoes: {
   executarCli?: typeof executarCodexCli;
   identificarBuild?: (cwd: string, signal?: AbortSignal) => Promise<string>;
   validarMcp?: typeof validarMcpWorkerV2;
-  criarApi?: (config: { destino: URL; token: string }) => ApiWorkerV2;
+  criarApi?: (config: { destino: URL; token: string }) => ApiEtapasV2;
   registrarFalha?: (evento: string) => void;
   informar?: (requisito: "CONFIGURACAO" | "BUILD" | "CLI" | "MCP" | "API") => void;
 }) {
@@ -136,9 +137,12 @@ export async function prepararWorkerV2(opcoes: {
 
   opcoes.signal?.throwIfAborted();
   opcoes.informar?.("API");
-  const api: ApiWorkerV2 = opcoes.criarApi?.({ destino, token }) ?? criarClienteFilaWorker({ destino, token, registrarFalha: opcoes.registrarFalha ?? (() => {}) });
-  let recurso: ReturnType<typeof respostaConfiguracaoV2Schema.parse>;
-  try { recurso = respostaConfiguracaoV2Schema.parse(await api({ protocolo: 2, acao: "validar" }, 10_000)); }
+  const api: ApiEtapasV2 = opcoes.criarApi?.({ destino, token }) ?? criarClienteFilaWorker({ destino, token, registrarFalha: opcoes.registrarFalha ?? (() => {}) });
+  let recurso: ReturnType<typeof respostaConfiguracaoConsumidorV2Schema.parse>;
+  try {
+    recurso = respostaConfiguracaoConsumidorV2Schema.parse(await api({ protocolo: 2, acao: "validar", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] }, 10_000));
+    if (CAPACIDADES_CONSUMIDOR_V2.some(capacidade => !recurso.capacidades.includes(capacidade))) throw new Error("CAPACIDADES_API");
+  }
   catch { throw new ErroInicializacaoWorkerV2("API"); }
   if (recurso.modo !== "V2") throw new ErroInicializacaoWorkerV2("MODO_BROWSER");
   if (recurso.estado === "QUARENTENA") throw new ErroInicializacaoWorkerV2("BROWSER_QUARENTENA");

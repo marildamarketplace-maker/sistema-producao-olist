@@ -205,37 +205,40 @@ async function alterar(request: Request, contexto: Contexto) {
       if (!usuario.podeIntervirAutomatizacao) throw new ErroHttp(403, "Acesso restrito.");
       const rotinaId = z.uuid().parse(new URL(request.url).searchParams.get("id"));
       const execucao = await prisma.$transaction(async (tx) => {
-        const [rotina] = await tx.$queryRaw<{ habilidadeId: string }[]>`
-          SELECT "habilidadeId" FROM automatizacao_rotina
+        const [rotina] = await tx.$queryRaw<{ habilidadeId: string; motor: string; fluxo: string | null }[]>`
+          SELECT "habilidadeId", motor, fluxo FROM automatizacao_rotina
           WHERE id = ${rotinaId}::uuid AND "aplicativoId" = ${aplicativoId}::uuid AND NOT arquivada
           FOR UPDATE
         `;
         if (!rotina) throw new ErroHttp(404, "Rotina indisponível.");
         const ativa = await tx.execucaoAutomatizacao.findFirst({
           where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA"] } },
-          select: { id: true, status: true, motor: true },
+          select: { id: true, status: true, motor: true, fluxo: true },
         });
         const existente = ativa ?? await tx.execucaoAutomatizacao.findFirst({
           where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "SUBSTITUIDA"] } },
           orderBy: { previstoEm: "desc" },
-          select: { id: true, status: true, motor: true },
+          select: { id: true, status: true, motor: true, fluxo: true },
         });
+        if (existente && (existente.motor !== rotina.motor || existente.fluxo !== rotina.fluxo)) {
+          throw new ErroHttp(409, `Existe uma execução ${existente.motor} de outro fluxo nesta rotina. Ela foi preservada. Consulte o Histórico; para iniciar o fluxo atual ${rotina.motor}, use uma rotina separada, sem converter o trabalho anterior.`);
+        }
         if (existente && ["FALHA_FINAL", "BLOQUEADA"].includes(existente.status)) {
           if (existente.motor === "V2") throw new ErroHttp(409, "Use Retomar original ou Aplicar versão atual no histórico para continuar esta execução V2.");
           await tx.execucaoAutomatizacao.updateMany({
             where: { id: existente.id, aplicativoId, status: { in: ["FALHA_FINAL", "BLOQUEADA"] } },
             data: { status: "PENDENTE", disponivelEm: new Date(), tentativa: 0, rodada: { increment: 1 } },
           });
-          return { id: existente.id, situacao: "REENFILEIRADA" };
+          return { id: existente.id, situacao: "REENFILEIRADA", motor: existente.motor, fluxo: existente.fluxo };
         }
-        if (existente?.status === "EM_EXECUCAO") return { id: existente.id, situacao: "EM_EXECUCAO" };
+        if (existente?.status === "EM_EXECUCAO") return { id: existente.id, situacao: "EM_EXECUCAO", motor: existente.motor, fluxo: existente.fluxo };
         if (existente?.status === "QUARENTENA") throw new ErroHttp(409, "Confirme o encerramento das chamadas no recurso do navegador antes de retomar pelo histórico.");
         if (existente) {
           await tx.execucaoAutomatizacao.updateMany({
             where: { id: existente.id, aplicativoId, status: { in: ["PENDENTE", "AGUARDANDO_RETRY"] } },
             data: { disponivelEm: new Date() },
           });
-          return { id: existente.id, situacao: "NA_FILA" };
+          return { id: existente.id, situacao: "NA_FILA", motor: existente.motor, fluxo: existente.fluxo };
         }
         const versao = await tx.versaoHabilidadeAutomatizacao.findFirst({
           where: { aplicativoId, habilidadeId: rotina.habilidadeId, habilidade: { arquivada: false } },
@@ -243,14 +246,13 @@ async function alterar(request: Request, contexto: Contexto) {
         });
         if (!versao) throw new ErroHttp(409, "A habilidade da rotina está indisponível.");
         const agora = Date.now();
-        const motor = await tx.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: rotinaId }, select: { motor: true, fluxo: true } });
         return tx.execucaoAutomatizacao.create({
           data: {
             aplicativoId, rotinaId, tipo: "EXECUTAR_PROMPT", versaoId: versao.id,
             previstoEm: new Date(agora % 60_000 === 0 ? agora + 1 : agora),
-            motor: motor.motor, fluxo: motor.fluxo,
+            motor: rotina.motor, fluxo: rotina.fluxo,
           },
-          select: { id: true },
+          select: { id: true, motor: true, fluxo: true },
         });
       });
       return Response.json({ situacao: "CRIADA", ...execucao });

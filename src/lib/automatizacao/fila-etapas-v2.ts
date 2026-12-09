@@ -1,0 +1,96 @@
+import { isDeepStrictEqual } from "node:util";
+import { Prisma, type ExecucaoAutomatizacao, type TentativaAutomatizacao } from "@prisma/client";
+import { z } from "zod";
+import {
+  alterouEstadoRemotoEtapasV2, checkpointEtapasV2Schema, faseEtapasV2Schema,
+  hashProgressoEtapasV2, intencaoEtapaV2Schema, reconciliarEtapasV2, respostaEtapasV2Schema,
+  resumoEtapasV2, tamanhoPersistenciaEtapasV2, validarConclusaoEtapasV2,
+  validarIntencaoEtapasV2, validarTransicaoEtapasV2,
+} from "./etapas-v2";
+import type { OperacaoConsumidorV2 } from "./protocolo-fluxos-v2";
+import { LIMITES_V2 } from "./protocolo-v2";
+import { ConflitoAutomatizacao } from "./recurso-browser";
+import { encerrarFaseV2 } from "./encerramento-fase-v2";
+
+const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+type Operacao = Extract<OperacaoConsumidorV2, { acao: "intencao" | "checkpoint" | "finalizar" }>;
+const inicioFaseSchema = z.object({ fase: faseEtapasV2Schema, reconciliacaoObrigatoria: z.boolean(), etapa: z.object({
+  id: z.string().min(1).max(80), alvo: z.string().min(1).max(300), tipo: z.enum(["LEITURA", "MUTACAO"]),
+}).strict().nullable() }).passthrough();
+
+/** Regras do plano; posse, CAS, eventos e reserva são conferidos no coordenador comum. */
+export async function persistirFaseEtapasV2(o: {
+  tx: Prisma.TransactionClient; ex: ExecucaoAutomatizacao; tentativa: TentativaAutomatizacao;
+  escopo: { id: string; aplicativoId: string }; op: Operacao; agora: Date;
+}) {
+  const { tx, ex, tentativa, escopo, op, agora } = o;
+  const anterior = checkpointEtapasV2Schema.parse(ex.checkpointV2);
+  if (anterior.fluxo !== ex.fluxo) throw new ConflitoAutomatizacao("Checkpoint fora do fluxo da execução.");
+  const inicio = await tx.eventoAutomatizacaoV2.findFirst({ where: {
+    execucaoId: ex.id, aplicativoId: escopo.aplicativoId, reserva: op.reserva, tipo: "FASE_INICIADA",
+  }, select: { dados: true } });
+  const dados = inicio?.dados;
+  const ancora = inicioFaseSchema.safeParse(dados);
+  if (!ancora.success) throw new ConflitoAutomatizacao("Fase ou etapa autorizada indisponível; reconcilie antes de continuar.");
+  const fase = ancora.data.fase, atual = ancora.data.etapa;
+  const intencao = ex.intencaoV2 ? intencaoEtapaV2Schema.parse(ex.intencaoV2) : null;
+  if (op.acao === "intencao") {
+    if (op.tipo !== "EXECUTAR_ETAPA" || fase !== "EXECUTAR" || atual?.tipo !== "MUTACAO" ||
+      op.recurso.etapaId !== atual.id || op.recurso.chaveAlvo !== atual.alvo) throw new ConflitoAutomatizacao("A intenção não pertence ao alvo e à etapa autorizados na reserva.");
+    const previa = await tx.eventoAutomatizacaoV2.findUnique({ where: { execucaoId_idOperacao: { execucaoId: ex.id, idOperacao: op.idOperacao } }, select: { dados: true, reserva: true } });
+    const dados = { tipo: op.tipo, recurso: op.recurso };
+    if (previa) {
+      if (previa.reserva !== op.reserva || intencao?.idOperacao !== op.idOperacao ||
+        !isDeepStrictEqual(previa.dados, json(dados)) || !isDeepStrictEqual(json({ tipo: intencao.tipo, recurso: intencao.recurso }), json(dados))) {
+        throw new ConflitoAutomatizacao("Identificador de operação encerrado ou reutilizado fora da intenção e da reserva originais.");
+      }
+      return { ok: true as const, revisao: ex.revisaoCheckpoint };
+    }
+    if (intencao) throw new ConflitoAutomatizacao("Há intenção em aberto; reconcilie antes de outra ação.");
+    try { validarIntencaoEtapasV2(anterior, op.recurso, agora); }
+    catch { throw new ConflitoAutomatizacao("A etapa ou o alvo não permite essa intenção; reconcilie o estado atual."); }
+    if (ex.fasesV2 >= LIMITES_V2.maxFases || ex.iniciadaV2 && agora.getTime() - ex.iniciadaV2.getTime() >= LIMITES_V2.execucaoMs) throw new ConflitoAutomatizacao("Limite de execução atingido.");
+    await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "INTENCAO", dados: json(dados), idOperacao: op.idOperacao } });
+    await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { intencaoV2: json({ idOperacao: op.idOperacao, ...dados }) } });
+    return { ok: true as const, revisao: ex.revisaoCheckpoint };
+  }
+  const proximo = op.checkpoint ? checkpointEtapasV2Schema.parse(op.checkpoint) : anterior;
+  try { validarTransicaoEtapasV2(anterior, proximo, agora); }
+  catch { throw new ConflitoAutomatizacao("Transição de etapas inválida; preserve o plano, alvo e progresso confirmado."); }
+  if (tamanhoPersistenciaEtapasV2(proximo) > LIMITES_V2.checkpointBytes) throw new ConflitoAutomatizacao("Checkpoint acima do limite em bytes de JSONB, incluindo recuperação.");
+  if (fase === "EXECUTAR") {
+    const alteradas = proximo.plano.filter(e => JSON.stringify(e) !== JSON.stringify(anterior.plano.find(a => a.id === e.id)));
+    if (alteradas.some(e => e.id !== atual?.id)) throw new ConflitoAutomatizacao("A fase só pode registrar a etapa autorizada.");
+    if (atual?.tipo === "MUTACAO" && alterouEstadoRemotoEtapasV2(anterior, proximo) &&
+      (!intencao || intencao.recurso.etapaId !== atual.id || intencao.recurso.chaveAlvo !== atual.alvo)) throw new ConflitoAutomatizacao("Confirmação de mutação exige intenção do mesmo alvo.");
+    const novosConfirmados = proximo.impulsionamento?.candidatos.filter(c => c.estado === "CONFIRMADO" && anterior.impulsionamento?.candidatos.find(a => a.anuncioId === c.anuncioId)?.estado !== "CONFIRMADO") ?? [];
+    if (novosConfirmados.some(c => c.anuncioId !== intencao?.recurso.chaveAlvo)) throw new ConflitoAutomatizacao("Impulsionamento fora do alvo da intenção.");
+  }
+  if (op.acao === "finalizar" && ["SUCESSO", "SEM_TRABALHO"].includes(op.desfecho) && fase !== "VERIFICAR") throw new ConflitoAutomatizacao("Sucesso exige uma fase final de verificação.");
+  const reconciliacaoConcluida = ancora.data.reconciliacaoObrigatoria && !proximo.reconciliacaoObrigatoria;
+  if (reconciliacaoConcluida && (fase !== "PREPARAR" || !proximo.ultimaVerificacaoEm ||
+    new Date(proximo.ultimaVerificacaoEm) > agora || agora.getTime() - new Date(proximo.ultimaVerificacaoEm).getTime() > LIMITES_V2.validadeVerificacaoMs)) {
+    throw new ConflitoAutomatizacao("Reconciliação exige leitura atual na fase de preparação.");
+  }
+  if (reconciliacaoConcluida || alterouEstadoRemotoEtapasV2(anterior, proximo) || anterior.ultimaOperacaoIncerta && !proximo.ultimaOperacaoIncerta ||
+    op.acao === "finalizar" && ["SUCESSO", "SEM_TRABALHO"].includes(op.desfecho)) {
+    const snapshot = await tx.eventoAutomatizacaoV2.findFirst({ where: {
+      reserva: op.reserva, tipo: "FERRAMENTA", dados: { path: ["tipo"], equals: "ferramenta_concluida" },
+      AND: { dados: { path: ["ferramenta"], equals: "browser_snapshot" } },
+    }, select: { id: true } });
+    if (!snapshot) throw new ConflitoAutomatizacao("Conclusão ou reconciliação exige leitura remota nesta fase.");
+  }
+  const revisao = ex.revisaoCheckpoint + 1;
+  if (op.acao === "checkpoint") {
+    await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: {
+      checkpointV2: json(proximo), resumoV2: json(resumoEtapasV2(proximo, revisao)), revisaoCheckpoint: revisao,
+    } });
+    await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "CHECKPOINT", dados: json({ fase: proximo.fase, revisao }) } });
+    return { ok: true as const, revisao };
+  }
+  return encerrarFaseV2({ tx, ex, tentativa, escopo, op, agora, faseExecutada: fase, intencao, anterior, proximo, exigirTrilhaCompleta: true, reconciliacaoConcluida,
+    progresso: hashProgressoEtapasV2, reconciliar: cp => reconciliarEtapasV2(cp, null), resumo: resumoEtapasV2,
+    validarConclusao: () => validarConclusaoEtapasV2(respostaEtapasV2Schema.parse({ desfecho: op.desfecho, checkpoint: proximo,
+      resultado: op.resultado, resumoWhatsapp: op.resumoWhatsapp, formularioSalvo: true, evidencia: null }), agora),
+  });
+}

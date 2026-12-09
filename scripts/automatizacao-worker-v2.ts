@@ -5,8 +5,9 @@ import { setTimeout as esperar } from "node:timers/promises";
 import { carregarAmbienteWorkerV2, ErroInicializacaoWorkerV2, prepararWorkerV2 } from "../src/lib/automatizacao/inicializacao-worker-v2";
 import { renovarEnquantoValida } from "../src/lib/automatizacao/renovacao";
 import { consumirFaseWorkerV2 } from "../src/lib/automatizacao/worker-v2";
-import { CAPACIDADE_WORKER_V2, respostaReservaV2Schema } from "../src/lib/automatizacao/protocolo-v2";
-import { executarCodexCli } from "../src/services/image-analysis/executarCodexCli";
+import { consumirFaseEtapasV2 } from "../src/lib/automatizacao/worker-etapas-v2";
+import { CAPACIDADES_CONSUMIDOR_V2, respostaReservaConsumidorV2Schema } from "../src/lib/automatizacao/protocolo-fluxos-v2";
+import { executarCodexCli, type EventoSeguroCodex } from "../src/services/image-analysis/executarCodexCli";
 
 const parar = new AbortController();
 process.once("SIGINT", () => parar.abort());
@@ -24,15 +25,41 @@ async function main() {
     tamanhoLote: opcoesConsumidor.tamanhoLote, maxFasesPorProcesso: opcoesConsumidor.maxFasesPorProcesso }));
   if (args[0] === "--validar") return;
   let fasesProcessadas = 0;
+  let aguardandoTrabalho = false;
+  // O despacho isolado é compartilhado pelos fluxos; regras e checkpoints ficam nos runners.
+  const executar = async (options: {
+    schema: object; prompt: string; signal: AbortSignal;
+    onEvento: (evento: EventoSeguroCodex) => void; prepararDespacho: () => number;
+  }) => {
+    const cwd = await mkdtemp(join(tmpdir(), "erp-automatizacao-v2-"));
+    try {
+      const schemaPath = join(cwd, "schema.json"), saidaPath = join(cwd, "resultado.json");
+      await writeFile(schemaPath, JSON.stringify(options.schema), { mode: 0o600, flag: "wx" });
+      await writeFile(saidaPath, "", { mode: 0o600, flag: "wx" });
+      await executarCodexCli({ executable, cwd, env, timeoutMs: options.prepararDespacho(),
+        signal: options.signal, onEvento: options.onEvento,
+        args: ["exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--color", "never",
+          "--output-schema", schemaPath, "--output-last-message", saidaPath,
+          "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", 'forced_login_method="chatgpt"',
+          ...browser.argsCodex, ...["shell_tool", "unified_exec", "apps", "plugins", "memories", "multi_agent", "image_generation"].flatMap(feature => ["-c", `features.${feature}=false`]), "-"],
+        stdin: options.prompt });
+      const arquivo = await stat(saidaPath);
+      if (!arquivo.isFile() || !arquivo.size || arquivo.size > 512_000) throw new Error("SAIDA_INVALIDA");
+      return JSON.parse(await readFile(saidaPath, "utf8"));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+  };
   while (!parar.signal.aborted && (opcoesConsumidor.maxFasesPorProcesso === null || fasesProcessadas < opcoesConsumidor.maxFasesPorProcesso)) {
     try {
       const iniciadaEm = performance.now();
-      const reserva = respostaReservaV2Schema.parse(await api({ protocolo: 2, acao: "reservar", capacidades: [CAPACIDADE_WORKER_V2], workerBuild, cli }));
+      const reserva = respostaReservaConsumidorV2Schema.parse(await api({ protocolo: 2, acao: "reservar", capacidades: [...CAPACIDADES_CONSUMIDOR_V2], workerBuild, cli }));
       const trabalho = reserva.trabalho;
       if (!trabalho) {
+        if (!aguardandoTrabalho) console.info(JSON.stringify({ etapa: "V2_AGUARDANDO_TRABALHO", capacidades: CAPACIDADES_CONSUMIDOR_V2 }));
+        aguardandoTrabalho = true;
         await esperar(Math.max(1_000, reserva.aguardarMs), undefined, { signal: parar.signal });
         continue;
       }
+      aguardandoTrabalho = false;
       if (trabalho.versoes.workerBuild !== workerBuild || trabalho.versoes.cli !== cli) throw new Error("AUDITORIA_EXECUTOR");
       fasesProcessadas++;
       const fim = new AbortController();
@@ -46,28 +73,12 @@ async function main() {
         },
       }).then(valida => { if (!valida) fim.abort(); });
       try {
-        console.info(JSON.stringify({ etapa: "V2_INICIANDO_FASE", fase: trabalho.checkpoint.fase, revisao: trabalho.revisao, workerBuild, cli, protocolo: 2 }));
-        const resultado = await consumirFaseWorkerV2({ trabalho, api, signal, tamanhoLote: opcoesConsumidor.tamanhoLote,
-          executar: async options => {
-            const cwd = await mkdtemp(join(tmpdir(), "erp-automatizacao-v2-"));
-            try {
-              const schemaPath = join(cwd, "schema.json"), saidaPath = join(cwd, "resultado.json");
-              await writeFile(schemaPath, JSON.stringify(options.schema), { mode: 0o600, flag: "wx" });
-              await writeFile(saidaPath, "", { mode: 0o600, flag: "wx" });
-              await executarCodexCli({ executable, cwd, env, timeoutMs: options.prepararDespacho(),
-                signal: options.signal, onEvento: options.onEvento,
-                args: ["exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--color", "never",
-                  "--output-schema", schemaPath, "--output-last-message", saidaPath,
-                  "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", 'forced_login_method="chatgpt"',
-                  ...browser.argsCodex, ...["shell_tool", "unified_exec", "apps", "plugins", "memories", "multi_agent", "image_generation"].flatMap(feature => ["-c", `features.${feature}=false`]), "-"],
-                stdin: options.prompt });
-              const arquivo = await stat(saidaPath);
-              if (!arquivo.isFile() || !arquivo.size || arquivo.size > 512_000) throw new Error("SAIDA_INVALIDA");
-              return JSON.parse(await readFile(saidaPath, "utf8"));
-            } finally { await rm(cwd, { recursive: true, force: true }); }
-          },
-        });
-        console.info(JSON.stringify({ etapa: "V2_FASE_REGISTRADA", fase: trabalho.checkpoint.fase, desfecho: resultado?.desfecho ?? "INTERROMPIDA" }));
+        const fluxo = "fluxo" in trabalho ? trabalho.fluxo : "SHOPEE_OFERTA_RELAMPAGO";
+        console.info(JSON.stringify({ etapa: "V2_INICIANDO_FASE", fluxo, fase: trabalho.checkpoint.fase, revisao: trabalho.revisao, workerBuild, cli, protocolo: 2 }));
+        const resultado = "fluxo" in trabalho
+          ? await consumirFaseEtapasV2({ trabalho, api, signal, executar })
+          : await consumirFaseWorkerV2({ trabalho, api, signal, executar, tamanhoLote: opcoesConsumidor.tamanhoLote });
+        console.info(JSON.stringify({ etapa: "V2_FASE_REGISTRADA", fluxo, fase: trabalho.checkpoint.fase, desfecho: resultado?.desfecho ?? "INTERROMPIDA" }));
       } finally { fim.abort(); await renovacao; }
     } catch {
       if (!parar.signal.aborted) {

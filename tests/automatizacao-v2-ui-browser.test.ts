@@ -57,13 +57,49 @@ test("rotinas V2 exigem escolha e modo do navegador exige confirmação humana",
   await avaliar(`${botao("Salvar rotina")}.click()`);
   await ate(() => avaliar<boolean>('window.automatizacaoTeste.chamadas.filter(c=>c.caminho==="rotinas"&&c.metodo==="POST").length===2'), "Rotina V2 não foi enviada");
   const v2 = await avaliar<{ motor: string; fluxo: string }>('window.automatizacaoTeste.chamadas.filter(c=>c.caminho==="rotinas"&&c.metodo==="POST")[1].dados');
-  assert.equal(v2.motor, "V2"); assert.equal(v2.fluxo, "SHOPEE_OFERTA_RELAMPAGO");
+  assert.equal(v2.motor, "V2"); assert.equal(v2.fluxo, "HABILIDADE_ETAPAS");
+  for (const fluxo of ["SHOPEE_IMPULSIONAMENTO", "SHOPEE_OFERTA_RELAMPAGO"]) {
+    await ate(() => avaliar<boolean>(`!${botao("Salvar rotina")}.disabled`), "Salvamento não terminou");
+    await avaliar(`${select("Motor da rotina")}.value="V2";${select("Motor da rotina")}.dispatchEvent(new Event("change",{bubbles:true}));`);
+    await avaliar(`${select("Fluxo V2")}.value=${JSON.stringify(fluxo)};${select("Fluxo V2")}.dispatchEvent(new Event("change",{bubbles:true}));`);
+    await preencherNome(`Rotina ${fluxo}`);
+    await avaliar(`${botao("Salvar rotina")}.click()`);
+    await ate(() => avaliar<boolean>(`window.automatizacaoTeste.chamadas.some(c=>c.caminho==="rotinas"&&c.metodo==="POST"&&c.dados.fluxo===${JSON.stringify(fluxo)})`), "Fluxo explícito não foi enviado");
+  }
   await abrir("ocupado");
   assert.equal(await avaliar(`${select("Motor autorizado no navegador")}.matches(":disabled")`), true);
   assert.equal(await avaliar('window.automatizacaoTeste.chamadas.some(c=>c.metodo==="PATCH")'), false);
   await abrir("semPermissao");
   assert.equal(await avaliar(`${botao("Salvar rotina")} === undefined`), true);
   assert.equal(await avaliar(`${botao("Confirmar modo e liberar navegador")} === undefined`), true);
+  assert.deepEqual(cdp.erros, []);
+});
+
+test("disparo manual mostra motor e erro junto à rotina e preserva o fluxo ao editar", { skip: !chrome, timeout: 90000 }, async (t) => {
+  const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/automatizacao-v2-browser.tsx", [dependencias]);
+  const avaliar = <T,>(codigo: string) => cdp.avaliar<T>(codigo);
+  const artigo = '[...document.querySelectorAll("article")].find(a=>a.textContent.includes("Ofertas da Shopee"))';
+  for (const largura of [360, 1280]) for (const tema of ["light", "dark"]) {
+    await cdp.pedir("Emulation.setDeviceMetricsOverride", { width: largura, height: 900, deviceScaleFactor: 1, mobile: largura < 768 });
+    await cdp.pedir("Page.navigate", { url: `${url}?fluxo=SHOPEE_IMPULSIONAMENTO&tema=${tema}` });
+    await ate(() => avaliar<boolean>(`${botao("Testar rotina")} !== undefined`), "Rotina não carregou");
+    await avaliar(`${botao("Editar")}.click()`);
+    assert.equal(await avaliar(`${select("Fluxo V2")}.value`), "SHOPEE_IMPULSIONAMENTO");
+    assert.equal(await avaliar(`${select("Motor da rotina")}.selectedOptions[0].text`), "V2 · Execução por etapas com retomada");
+    assert.ok(await avaliar(`${select("Fluxo V2")}.getBoundingClientRect().height >= 44`));
+    await avaliar(`${botao("Testar rotina")}.focus()`);
+    await cdp.pedir("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await cdp.pedir("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await ate(() => avaliar<boolean>(`${artigo}.textContent.includes("Motor da execução: V2")`), "Motor não apareceu junto à rotina");
+    assert.equal(await avaliar(`${artigo}.textContent.includes("execucao-manual-confirmada")`), true);
+    assert.equal(await avaliar(`[...${artigo}.querySelectorAll('a[href="/automatizacao/historico?rotinaId=rotina-v2"]')].some(a=>a.textContent==="Ver execução no Histórico")`), true);
+    assert.equal(await avaliar("document.documentElement.scrollWidth <= innerWidth"), true);
+    await avaliar('window.automatizacaoTeste.falharTeste=true');
+    await avaliar(`${botao("Testar rotina")}.click()`);
+    await ate(() => avaliar<boolean>(`${artigo}.querySelector('[role="alert"]') !== null`), "Erro não apareceu junto ao botão");
+    assert.equal(await avaliar(`${artigo}.querySelector('[role="alert"]').textContent.includes("execução antiga usa V1")`), true);
+    assert.equal(await avaliar('window.automatizacaoTeste.chamadas.filter(c=>c.caminho.startsWith("testar-rotina")).length'), 2);
+  }
   assert.deepEqual(cdp.erros, []);
 });
 

@@ -8,14 +8,15 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
   const aplicativoId = randomUUID(), rotinaId = randomUUID(), habilidadeId = randomUUID(), versaoId = randomUUID();
   const usuario = { ativo: true, aplicativoId, podeVisualizarAutomatizacao: true, podeIntervirAutomatizacao: true };
   let encontrada = true, disponivel = true, criadas = 0, locks = 0, conflito = false;
-  let existente: { id: string; status: string } | null = null;
+  let motorRotina: "V1" | "V2" = "V1", fluxoRotina: string | null = null;
+  let existente: { id: string; status: string; motor: string; fluxo: string | null } | null = null;
   const atualizacoes: Record<string, unknown>[] = [];
   const tx = {
     rotinaAutomatizacao: { findUniqueOrThrow: async () => ({ motor: "V1", fluxo: null }) },
     $queryRaw: async (_sql: TemplateStringsArray, ...values: string[]) => {
       locks++;
       assert.deepEqual(values, [rotinaId, aplicativoId]);
-      return encontrada ? [{ habilidadeId }] : [];
+      return encontrada ? [{ habilidadeId, motor: motorRotina, fluxo: fluxoRotina }] : [];
     },
     execucaoAutomatizacao: {
       updateMany: async ({ where, data }: { where: { id: string; aplicativoId: string }; data: Record<string, unknown> }) => {
@@ -38,9 +39,11 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
         assert.equal(data.versaoId, versaoId);
         assert.equal(data.aplicativoId, aplicativoId);
         assert.equal(data.rotinaId, rotinaId);
+        assert.equal(data.motor, motorRotina);
+        assert.equal(data.fluxo, fluxoRotina);
         assert.ok(data.previstoEm instanceof Date);
-        existente = { id: randomUUID(), status: "PENDENTE" };
-        return { id: existente.id };
+        existente = { id: randomUUID(), status: "PENDENTE", motor: motorRotina, fluxo: fluxoRotina };
+        return { id: existente.id, motor: motorRotina, fluxo: fluxoRotina };
       },
     },
     versaoHabilidadeAutomatizacao: { findFirst: async (query: { where: unknown; orderBy: unknown }) => {
@@ -67,27 +70,49 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
   assert.equal(primeira.status, 200);
   const resposta = await primeira.json();
   assert.equal(resposta.situacao, "CRIADA");
-  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "NA_FILA" });
+  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "NA_FILA", motor: "V1", fluxo: null });
   assert.equal(criadas, 1);
-  existente = { id: resposta.id, status: "FALHA_FINAL" };
-  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "REENFILEIRADA" });
+  existente = { id: resposta.id, status: "FALHA_FINAL", motor: "V1", fluxo: null };
+  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "REENFILEIRADA", motor: "V1", fluxo: null });
   assert.deepEqual(atualizacoes.at(-1)?.rodada, { increment: 1 });
   assert.equal(atualizacoes.at(-1)?.tentativa, 0);
   assert.equal(existente.status, "PENDENTE");
   existente.status = "BLOQUEADA";
-  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "REENFILEIRADA" });
+  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "REENFILEIRADA", motor: "V1", fluxo: null });
   assert.equal(existente.status, "PENDENTE");
   existente.status = "AGUARDANDO_RETRY";
-  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "NA_FILA" });
+  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "NA_FILA", motor: "V1", fluxo: null });
   existente.status = "EM_EXECUCAO";
   const alteradas = atualizacoes.length;
-  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "EM_EXECUCAO" });
+  assert.deepEqual(await (await executar()).json(), { id: resposta.id, situacao: "EM_EXECUCAO", motor: "V1", fluxo: null });
   assert.equal(atualizacoes.length, alteradas);
   assert.equal(criadas, 1);
   // Concluir uma execução no mesmo dia não impede uma nova solicitação manual.
   existente = null;
   assert.equal((await (await executar()).json()).situacao, "CRIADA");
   assert.equal(criadas, 2);
+  motorRotina = "V2";
+  fluxoRotina = "SHOPEE_IMPULSIONAMENTO";
+  for (const status of ["PENDENTE", "AGUARDANDO_RETRY", "EM_EXECUCAO", "FALHA_FINAL", "BLOQUEADA", "QUARENTENA"]) {
+    existente = { id: randomUUID(), status, motor: "V1", fluxo: null };
+    const antes = atualizacoes.length, total: number = criadas;
+    const r = await executar();
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /execução V1.*preservada/);
+    assert.equal(atualizacoes.length, antes); assert.equal(criadas, total);
+    assert.equal(existente.motor, "V1"); assert.equal(existente.status, status);
+  }
+  existente = { id: randomUUID(), status: "PENDENTE", motor: "V2", fluxo: "SHOPEE_OFERTA_RELAMPAGO" };
+  assert.equal((await executar()).status, 409);
+  existente = null;
+  const criadaV2 = await (await executar()).json();
+  assert.equal(criadaV2.motor, "V2"); assert.equal(criadaV2.fluxo, "SHOPEE_IMPULSIONAMENTO");
+  assert.deepEqual(await (await executar()).json(), { id: criadaV2.id, situacao: "NA_FILA", motor: "V2", fluxo: fluxoRotina });
+  for (const status of ["BLOQUEADA", "FALHA_FINAL"]) {
+    existente = { id: criadaV2.id, status, motor: "V2", fluxo: fluxoRotina };
+    assert.equal((await executar()).status, 409);
+    assert.equal(existente.status, status);
+  }
   existente = null;
   disponivel = false;
   assert.equal((await executar()).status, 409);

@@ -1,6 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { checkpointV2Schema } from "./protocolo-v2";
+import { checkpointDoFluxoV2 } from "./protocolo-fluxos-v2";
+import { reconciliarEtapasV2 } from "./etapas-v2";
 import { ConflitoAutomatizacao, travarAplicativoBrowser } from "./recurso-browser";
 
 export async function retomarExecucao(aplicativoId: string, id: string, aplicarAtual: boolean, db: PrismaClient = prisma) {
@@ -11,14 +13,24 @@ export async function retomarExecucao(aplicativoId: string, id: string, aplicarA
       AND tipo <> 'TESTE_ROTINA' FOR UPDATE
     `;
     if (!chave) throw new ConflitoAutomatizacao("Execução indisponível.");
-    const origem = await tx.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: chave.id } });
+    const origem = await tx.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: chave.id }, select: {
+      id: true, status: true, substituidaPorId: true, motor: true, fluxo: true, checkpointV2: true, intencaoV2: true,
+      rodada: true, fasesV2: true, falhasV2: true, semProgressoV2: true, iniciadaV2: true,
+      rotinaId: true, tipo: true, previstoEm: true, geracao: true, resumoV2: true,
+    } });
     if (aplicarAtual && origem.substituidaPorId) return { id: origem.substituidaPorId, situacao: "EXISTENTE" };
     if (origem.substituidaPorId || origem.status === "SUBSTITUIDA") throw new ConflitoAutomatizacao("A execução foi substituída; use a sucessora no histórico.");
     if (!["FALHA_FINAL", "BLOQUEADA"].includes(origem.status)) throw new ConflitoAutomatizacao("A execução precisa estar encerrada antes da retomada.");
     const recurso = await tx.recursoBrowserAutomatizacao.findUnique({ where: { aplicativoId }, select: { estado: true } });
     if (recurso?.estado === "QUARENTENA" || recurso?.estado === "OCUPADO") throw new ConflitoAutomatizacao("Confirme o encerramento das chamadas no recurso do navegador antes de retomar.");
-    const checkpoint = origem.checkpointV2 ? { ...checkpointV2Schema.parse(origem.checkpointV2), reconciliacaoObrigatoria: true } : null;
-    if (checkpoint?.campanha.inicio && new Date(checkpoint.campanha.inicio) <= new Date()) throw new ConflitoAutomatizacao("O período ancorado já começou ou terminou; preserve a oferta e aguarde uma nova ocorrência.");
+    if (origem.intencaoV2) throw new ConflitoAutomatizacao("Há intenção em aberto. Confirme o encerramento das chamadas no recurso do navegador antes de retomar.");
+    let checkpoint: ReturnType<typeof checkpointDoFluxoV2> | null;
+    try {
+      const salvo = origem.checkpointV2 ? checkpointDoFluxoV2(origem.fluxo, origem.checkpointV2) : null;
+      checkpoint = salvo?.versao === 1 ? checkpointV2Schema.parse({ ...salvo, fase: "PREPARAR", reconciliacaoObrigatoria: true })
+        : salvo ? reconciliarEtapasV2(salvo) : null;
+    } catch { throw new ConflitoAutomatizacao("O checkpoint não é compatível com o fluxo original. Preserve o progresso e reconcilie antes de retomar."); }
+    if (checkpoint?.versao === 1 && checkpoint.campanha.inicio && new Date(checkpoint.campanha.inicio) <= new Date()) throw new ConflitoAutomatizacao("O período ancorado já começou ou terminou; preserve a oferta e aguarde uma nova ocorrência.");
     if (!aplicarAtual) {
       if (origem.motor === "V2") await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId, execucaoId: origem.id,
         tipo: "RODADA_MANUAL", dados: { rodadaAnterior: origem.rodada, fasesAnteriores: origem.fasesV2,

@@ -3,18 +3,30 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/auth-provider";
-import type { HorarioRotina } from "@/lib/automatizacao/contrato";
+import type { FluxoRotinaV2, HorarioRotina } from "@/lib/automatizacao/contrato";
 import { botao, Feedback, painel, secundario, TelaAutomatizacao, useAutomatizacaoApi } from "@/components/automatizacao/compartilhado";
 
 const dias = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const horarioNovo = { dia: 1, hora: "08:00" };
 type Motor = "V1" | "V2";
-type Fluxo = "SHOPEE_OFERTA_RELAMPAGO" | null;
+type Fluxo = FluxoRotinaV2 | null;
+const nomesFluxos: Record<FluxoRotinaV2, string> = {
+  HABILIDADE_ETAPAS: "Habilidade em etapas",
+  SHOPEE_IMPULSIONAMENTO: "Impulsionamento gratuito Shopee",
+  SHOPEE_OFERTA_RELAMPAGO: "Ofertas relâmpago Shopee",
+};
+const descricoesFluxos: Record<FluxoRotinaV2, string> = {
+  HABILIDADE_ETAPAS: "Executa a habilidade selecionada em etapas limitadas, com progresso salvo, verificação e retomada. Os alvos e as ações seguem as instruções dessa habilidade.",
+  SHOPEE_IMPULSIONAMENTO: "Seleciona candidatos no ERP, impulsiona gratuitamente na Shopee e confere o cronômetro. Escolha uma habilidade de impulsionamento compatível.",
+  SHOPEE_OFERTA_RELAMPAGO: "Prepara candidatos, reconhece a oferta Shopee, preenche em lotes e confere os produtos salvos. Escolha uma habilidade de ofertas relâmpago compatível.",
+};
 type FormRotina = { id: string; revisao: string; nome: string; habilidadeId: string; ativa: boolean; horarios: HorarioRotina[]; motor: Motor; fluxo: Fluxo };
 const vazio: FormRotina = { id: "", revisao: "", nome: "", habilidadeId: "", ativa: false, horarios: [horarioNovo], motor: "V1", fluxo: null };
 type Rotina = Omit<FormRotina, "motor" | "fluxo"> & { motor?: Motor; fluxo?: Fluxo; arquivada: boolean };
 type Habilidade = { id: string; nome: string; arquivada: boolean };
 type RecursoBrowser = { modo: Motor; estado: "LIVRE" | "OCUPADO" | "QUARENTENA"; revisao: number; motivo: string | null; execucaoId: string | null };
+type RespostaTeste = { id: string; situacao: string; motor: Motor; fluxo: Fluxo };
+type FeedbackTeste = { carregando: boolean; erro?: string; resposta?: RespostaTeste };
 
 export default function RotinasPage() {
   return <TelaAutomatizacao titulo="Rotinas" descricao="Programe execuções semanais ou mensais no horário de São Paulo."><Rotinas /></TelaAutomatizacao>;
@@ -31,6 +43,7 @@ function Rotinas() {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
+  const [testes, setTestes] = useState<Record<string, FeedbackTeste>>({});
   const carregar = useCallback(async () => {
     try {
       const [lista, prompts] = await Promise.all([api<Rotina[]>("rotinas"), api<Habilidade[]>("habilidades")]);
@@ -60,14 +73,12 @@ function Rotinas() {
     setSalvando(true);
     setErro("");
     setSucesso("");
+    setTestes((atuais) => ({ ...atuais, [id]: { carregando: true } }));
     try {
-      const resposta = await api<{ situacao: string }>(`testar-rotina?id=${id}`, "POST");
-      setSucesso(resposta.situacao === "EM_EXECUCAO"
-        ? "Esta rotina já está executando. Acompanhe no Histórico."
-        : resposta.situacao === "REENFILEIRADA"
-          ? "Execução com falha reenfileirada para agora, preservando a versão original da habilidade. Acompanhe no Histórico."
-          : "Execução na fila para agora. O worker iniciará assim que estiver disponível.");
-    } catch (error) { setErro((error as Error).message); }
+      const resposta = await api<RespostaTeste>(`testar-rotina?id=${id}`, "POST");
+      if (!resposta.id || (resposta.motor !== "V1" && resposta.motor !== "V2")) throw new Error("A resposta não identificou o motor da execução. Confira o Histórico e atualize o backend antes de tentar novamente.");
+      setTestes((atuais) => ({ ...atuais, [id]: { carregando: false, resposta } }));
+    } catch (error) { setTestes((atuais) => ({ ...atuais, [id]: { carregando: false, erro: error instanceof Error ? error.message : "Não foi possível testar a rotina." } })); }
     finally { setSalvando(false); }
   }
 
@@ -95,14 +106,21 @@ function Rotinas() {
         <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-4">
           <label className="block text-sm">Motor da rotina<select className="input mt-1 min-h-11 w-full" value={form.motor} aria-describedby="motor-rotina-descricao" onChange={(e) => {
             const motor = e.target.value === "V2" ? "V2" : "V1";
-            setForm({ ...form, motor, fluxo: motor === "V2" ? "SHOPEE_OFERTA_RELAMPAGO" : null });
+            setForm({ ...form, motor, fluxo: motor === "V2" ? form.fluxo ?? "HABILIDADE_ETAPAS" : null });
           }}>
-            <option value="V1">V1 · Execução atual por prompt</option>
-            <option value="V2">V2 · Ofertas relâmpago Shopee por etapas</option>
+            <option value="V1">V1 · Execução por prompt</option>
+            <option value="V2">V2 · Execução por etapas com retomada</option>
           </select></label>
           <p id="motor-rotina-descricao" className="text-sm text-slate-600">{form.motor === "V2"
-            ? "Fluxo Shopee: preparar candidatos, reconhecer a oferta, preencher em lotes e conferir os produtos salvos. O progresso é registrado entre as etapas."
-            : "Mantém o fluxo atual da habilidade. A adoção do V2 é uma escolha explícita por rotina."}</p>
+            ? "O motor V2 registra o progresso entre etapas. Escolha abaixo o fluxo e a habilidade que definem o trabalho."
+            : "Executa o prompt completo da habilidade pelo motor original."}</p>
+          {form.motor === "V2" && <>
+            <label className="block text-sm">Fluxo V2<select className="input mt-1 min-h-11 w-full" value={form.fluxo ?? "HABILIDADE_ETAPAS"} aria-describedby="fluxo-v2-descricao" onChange={(evento) => {
+              const fluxo = evento.target.value;
+              if (fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO" || fluxo === "SHOPEE_OFERTA_RELAMPAGO") setForm({ ...form, fluxo });
+            }}>{Object.entries(nomesFluxos).map(([fluxo, nome]) => <option key={fluxo} value={fluxo}>{nome}</option>)}</select></label>
+            <p id="fluxo-v2-descricao" className="text-sm text-slate-600">{descricoesFluxos[form.fluxo ?? "HABILIDADE_ETAPAS"]}</p>
+          </>}
           <p className="text-sm text-slate-600">O motor escolhido vale para novas execuções. Trabalhos já enfileirados mantêm seu motor e sua instrução. O navegador precisa estar no modo correspondente.</p>
         </div>
         <p className="text-sm">Destino: WhatsApp configurado no aplicativo</p>
@@ -127,22 +145,40 @@ function Rotinas() {
       </fieldset>
     </form>}
     {!carregando && !rotinas.length && <p>Nenhuma rotina cadastrada.</p>}
-    {rotinas.map((item) => <article key={item.id} className={painel}>
+    {rotinas.map((item) => {
+      const feedback = testes[item.id];
+      const resposta = feedback?.resposta;
+      return <article key={item.id} className={painel}>
       <h2 className="break-words font-semibold">{item.nome}</h2>
       <p className="break-words text-sm">{habilidades.find((h) => h.id === item.habilidadeId)?.nome} · {item.arquivada ? "Arquivada" : item.ativa ? "Ativa" : "Pausada"}</p>
-      <p className="text-sm text-slate-600">Motor {item.motor ?? "V1"}{item.motor === "V2" ? " · Ofertas relâmpago Shopee por etapas" : " · Execução por prompt"}</p>
+      <p className="text-sm text-slate-600">Motor {item.motor ?? "V1"}{item.motor === "V2" ? " · Execução por etapas com retomada" : " · Execução por prompt"}</p>
+      {item.motor === "V2" && <p className="text-sm text-slate-600">Fluxo: {nomesFluxos[item.fluxo ?? "HABILIDADE_ETAPAS"]}</p>}
       <ul className="flex flex-wrap gap-2 text-sm">{item.horarios.map((horario) => <li key={`${"diaMes" in horario ? `mes-${horario.diaMes}` : `semana-${horario.dia}`}-${horario.hora}`}>{"diaMes" in horario ? `Todo mês, dia ${horario.diaMes}` : dias[horario.dia]} às {horario.hora}</li>)}</ul>
       <div className="flex flex-wrap gap-2"><Link className={`${secundario} inline-flex items-center`} href={`/automatizacao/historico?rotinaId=${encodeURIComponent(item.id)}`} aria-label={`Histórico da rotina ${item.nome}`}>Histórico</Link></div>
-      {usuario?.podeIntervirAutomatizacao && !item.arquivada && <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={secundario} disabled={salvando} onClick={() => void testar(item.id)}>Testar rotina</button>
-        <span className="text-sm">Executa a habilidade real agora, mesmo com a rotina pausada. Pode realizar ações externas e enviar WhatsApp.</span>
+      {usuario?.podeIntervirAutomatizacao && !item.arquivada && <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={secundario} disabled={salvando} aria-busy={feedback?.carregando} onClick={() => void testar(item.id)}>Testar rotina</button>
+          <span className="text-sm">Executa a habilidade real agora, mesmo com a rotina pausada. Pode realizar ações externas e enviar WhatsApp.</span>
+        </div>
+        {feedback && <div className="min-w-0 space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm">
+          {feedback.carregando && <p role="status">Solicitando execução…</p>}
+          {feedback.erro && <p role="alert" className="break-words text-red-700">{feedback.erro}</p>}
+          {resposta && <div role="status" className="space-y-1">
+            <p>{resposta.situacao === "EM_EXECUCAO" ? "Esta execução já está em andamento."
+              : resposta.situacao === "REENFILEIRADA" ? "Execução reenfileirada para agora, preservando a versão original da habilidade."
+                : "Execução na fila para agora. O worker do motor informado iniciará assim que estiver disponível."}</p>
+            <p>Motor da execução: {resposta.motor}{resposta.fluxo ? ` · ${nomesFluxos[resposta.fluxo]}` : ""}</p>
+            <p className="break-all">Execução: {resposta.id}</p>
+          </div>}
+          {!feedback.carregando && <Link className={`${secundario} inline-flex items-center`} href={`/automatizacao/historico?rotinaId=${encodeURIComponent(item.id)}`}>Ver execução no Histórico</Link>}
+        </div>}
       </div>}
       {usuario?.podeGerenciarRotinas && !item.arquivada && <div className="flex flex-wrap gap-2">
-        <button className={secundario} disabled={salvando} onClick={() => { setForm({ ...item, motor: item.motor ?? "V1", fluxo: item.motor === "V2" ? "SHOPEE_OFERTA_RELAMPAGO" : null }); campoNome.current?.focus(); }}>Editar</button>
+        <button className={secundario} disabled={salvando} onClick={() => { setForm({ ...item, motor: item.motor ?? "V1", fluxo: item.motor === "V2" ? item.fluxo ?? "HABILIDADE_ETAPAS" : null }); campoNome.current?.focus(); }}>Editar</button>
         <button className={secundario} disabled={salvando} onClick={() => void alterar("PATCH", item, !item.ativa)}>{item.ativa ? "Pausar" : "Ativar"}</button>
         <button className={secundario} disabled={salvando} onClick={() => { if (window.confirm(`Arquivar ${item.nome}?`)) void alterar("DELETE", item); }}>Arquivar</button>
       </div>}
-    </article>)}
+    </article>; })}
   </div>;
 }
 

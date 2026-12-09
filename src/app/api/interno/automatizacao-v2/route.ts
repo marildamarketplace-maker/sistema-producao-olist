@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { autenticarWorker } from "@/lib/automatizacao/autenticar-worker";
 import { operarFilaV2 } from "@/lib/automatizacao/fila-v2";
-import { operacaoWorkerV2Schema } from "@/lib/automatizacao/protocolo-v2";
+import { operacaoConsumidorV2Schema } from "@/lib/automatizacao/protocolo-fluxos-v2";
 import { ConflitoAutomatizacao } from "@/lib/automatizacao/recurso-browser";
 import { lerCorpoLimitado } from "@/lib/ler-corpo-limitado";
 
@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     if (!escopo) return new Response(null, { status: 401 });
     const corpo = await lerCorpoLimitado(request, 300_000);
     if (corpo === null) return new Response(null, { status: 413 });
-    const op = operacaoWorkerV2Schema.safeParse(JSON.parse(corpo));
+    const op = operacaoConsumidorV2Schema.safeParse(JSON.parse(corpo));
     if (!op.success) return new Response(null, { status: 400 });
     const resultado = await operarFilaV2(escopo, op.data);
     return resultado ? Response.json(resultado) : new Response(null, { status: 409 });

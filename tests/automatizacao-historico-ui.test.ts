@@ -75,6 +75,24 @@ test("V2 exibe resumo estruturado e diferencia ausência de progresso de zero", 
   assert.match(renderizar(false, false, { ...v2, resumoV2: null }), /Quantidades permanecem desconhecidas/);
 });
 
+test("histórico V2 de habilidade mostra progresso em etapas sem apresentar campanha de ofertas", () => {
+  const etapas: ExecucaoHistorico = { ...item, motor: "V2", protocolo: 2, fluxo: "HABILIDADE_ETAPAS",
+    resumoV2: { fluxo: "HABILIDADE_ETAPAS", fase: "EXECUTAR", capacidade: 100, habilitados: 12, candidatos: 100,
+      etapaAtual: "Conferir os resultados salvos", ultimaEvolucaoEm: null, ofertaId: null, pendencia: null, revisao: 3 } };
+  const html = renderizar(true, false, etapas);
+  for (const texto of ["Habilidade em etapas", "Executar a etapa autorizada", "Etapas confirmadas", "12 de 100", "Etapas planejadas", "Conferir os resultados salvos"]) assert.ok(html.includes(texto), texto);
+  assert.doesNotMatch(html, /Ofertas relâmpago Shopee|Anúncios habilitados|Oferta Shopee:/);
+});
+
+test("histórico de impulsionamento identifica o fluxo sem mostrar anúncios de oferta", () => {
+  const impulso: ExecucaoHistorico = { ...item, motor: "V2", protocolo: 2, fluxo: "SHOPEE_IMPULSIONAMENTO",
+    resumoV2: { fluxo: "SHOPEE_IMPULSIONAMENTO", fase: "VERIFICAR", capacidade: 4, habilitados: 3, candidatos: 8,
+      ultimaEvolucaoEm: null, ofertaId: null, pendencia: "Vagas esgotadas", revisao: 2 } };
+  const html = renderizar(false, false, impulso);
+  for (const texto of ["Impulsionamento gratuito Shopee", "Anúncios impulsionados", "3 de 4", "Candidatos avaliados", "Vagas esgotadas"]) assert.ok(html.includes(texto), texto);
+  assert.doesNotMatch(html, /Anúncios habilitados|Oferta Shopee:/);
+});
+
 test("execução substituída mostra vínculo e não oferece nenhuma retomada", () => {
   const html = renderizar(true, false, { ...item, status: "SUBSTITUIDA", substituidaPorId: "sucessora" });
   assert.match(html, /Substituída por nova execução/);

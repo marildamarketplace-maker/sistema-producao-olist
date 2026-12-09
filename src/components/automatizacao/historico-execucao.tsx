@@ -1,13 +1,17 @@
 import React, { useRef, useState } from "react";
 import Link from "next/link";
 import type { ResumoV2 } from "@/lib/automatizacao/protocolo-v2";
+import type { ResumoEtapasV2 } from "@/lib/automatizacao/etapas-v2";
+import type { FluxoRotinaV2 } from "@/lib/automatizacao/contrato";
 import { secundario } from "./estilos";
+
+type ResumoEtapasHistorico = ResumoEtapasV2 & { etapaAtual?: string | null };
 
 export type ExecucaoHistorico = {
   id: string; status: string; tipo: string; previstoEm: string;
   rotina: { nome: string }; versao: { numero: number };
   motor?: "V1" | "V2"; fluxo?: string | null; protocolo?: number | null;
-  resumoV2?: ResumoV2 | null; revisaoCheckpoint?: number;
+  resumoV2?: ResumoV2 | ResumoEtapasHistorico | null; revisaoCheckpoint?: number;
   origemId?: string | null; substituidaPorId?: string | null;
   totalTentativas?: number;
   tentativas: TentativaHistorico[];
@@ -25,6 +29,8 @@ export type EventosHistorico = {
 };
 
 const fases: Record<string, string> = { PREPARAR: "Preparar candidatos", CRIAR: "Reconhecer ou criar oferta", PREENCHER: "Preencher e habilitar produtos", VERIFICAR: "Conferir o resultado salvo" };
+const fasesEtapas: Record<string, string> = { PREPARAR: "Preparar e reconciliar o trabalho", EXECUTAR: "Executar a etapa autorizada", VERIFICAR: "Conferir o resultado salvo" };
+const nomesFluxos: Record<FluxoRotinaV2, string> = { HABILIDADE_ETAPAS: "Habilidade em etapas", SHOPEE_IMPULSIONAMENTO: "Impulsionamento gratuito Shopee", SHOPEE_OFERTA_RELAMPAGO: "Ofertas relâmpago Shopee" };
 const camposEvento = { motivo: "Motivo", fase: "Etapa", revisao: "Revisão", idOperacao: "Operação", tipo: "Tipo", duracaoMs: "Duração (ms)", ferramenta: "Ferramenta" };
 
 export function detalhesEventoPermitidos(dados: unknown): { nome: string; valor: string | number }[] {
@@ -77,6 +83,9 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
 }) {
   const podeRetomar = podeIntervir && item.tipo !== "TESTE_ROTINA" && !item.substituidaPorId && ["FALHA_FINAL", "BLOQUEADA"].includes(item.status);
   const totalTentativas = item.totalTentativas ?? item.tentativas.length;
+  const fluxo = item.resumoV2 && "fluxo" in item.resumoV2 ? item.resumoV2.fluxo : item.fluxo;
+  const porEtapas = fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO";
+  const nomeFluxo = fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO" || fluxo === "SHOPEE_OFERTA_RELAMPAGO" ? nomesFluxos[fluxo] : "Ofertas relâmpago Shopee";
   return <article className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
     <div className="space-y-4 p-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -91,20 +100,21 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
         <div><dt className="text-xs text-slate-500">Habilidade</dt><dd className="mt-1">Versão {item.versao.numero}</dd></div>
         <div><dt className="text-xs text-slate-500">Tentativas</dt><dd className="mt-1">{totalTentativas || "Ainda não iniciada"}</dd></div>
       </dl>
-      <p className="text-sm text-slate-600">Motor <strong>{item.motor ?? "V1"}</strong>{item.motor === "V2" ? ` · Protocolo ${item.protocolo ?? "não informado"} · Ofertas relâmpago Shopee` : " · Execução por prompt"}</p>
+      <p className="text-sm text-slate-600">Motor <strong>{item.motor ?? "V1"}</strong>{item.motor === "V2" ? ` · Protocolo ${item.protocolo ?? "não informado"} · ${nomeFluxo}` : " · Execução por prompt"}</p>
       {item.motor === "V2" && <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-4" aria-label="Progresso da execução por etapas">
         {item.resumoV2 ? <>
-          <p className="text-sm font-medium">Etapa: {fases[item.resumoV2.fase] ?? item.resumoV2.fase}</p>
+          <p className="text-sm font-medium">Etapa: {(porEtapas ? fasesEtapas : fases)[item.resumoV2.fase] ?? item.resumoV2.fase}</p>
+          {"etapaAtual" in item.resumoV2 && item.resumoV2.etapaAtual && <p className="break-words text-sm">Trabalho atual: {item.resumoV2.etapaAtual}</p>}
           <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
-            <div><dt className="text-xs text-slate-500">Anúncios habilitados</dt><dd className="mt-1">{item.resumoV2.habilitados} de {item.resumoV2.capacidade}</dd></div>
-            <div><dt className="text-xs text-slate-500">Candidatos preparados</dt><dd className="mt-1">{item.resumoV2.candidatos}</dd></div>
+            <div><dt className="text-xs text-slate-500">{fluxo === "HABILIDADE_ETAPAS" ? "Etapas confirmadas" : fluxo === "SHOPEE_IMPULSIONAMENTO" ? "Anúncios impulsionados" : "Anúncios habilitados"}</dt><dd className="mt-1">{item.resumoV2.habilitados} de {item.resumoV2.capacidade}</dd></div>
+            <div><dt className="text-xs text-slate-500">{fluxo === "HABILIDADE_ETAPAS" ? "Etapas planejadas" : fluxo === "SHOPEE_IMPULSIONAMENTO" ? "Candidatos avaliados" : "Candidatos preparados"}</dt><dd className="mt-1">{item.resumoV2.candidatos}</dd></div>
             <div><dt className="text-xs text-slate-500">Último avanço confirmado</dt><dd className="mt-1">{item.resumoV2.ultimaEvolucaoEm ? dataHistorico(item.resumoV2.ultimaEvolucaoEm) : "Ainda não registrado"}</dd></div>
             <div><dt className="text-xs text-slate-500">Revisão do progresso</dt><dd className="mt-1">{item.revisaoCheckpoint ?? item.resumoV2.revisao}</dd></div>
           </dl>
           {item.resumoV2.ofertaId && <p className="break-words text-sm">Oferta Shopee: {item.resumoV2.ofertaId}</p>}
           {item.resumoV2.pendencia && <p className="break-words text-sm text-amber-800">Pendência: {item.resumoV2.pendencia}</p>}
         </> : <p className="text-sm text-slate-600">O progresso ainda não foi registrado. Quantidades permanecem desconhecidas.</p>}
-        <p className="text-xs text-slate-500">Atividade do processo e chamada de ferramenta não comprovam produtos salvos. O progresso mostra apenas o que foi confirmado.</p>
+        <p className="text-xs text-slate-500">Atividade do processo e chamada de ferramenta não comprovam {porEtapas ? "conclusão do trabalho" : "produtos salvos"}. O progresso mostra apenas o que foi confirmado.</p>
       </section>}
       {item.origemId && <p className="break-words text-sm text-slate-600 [overflow-wrap:anywhere]">Continuação vinculada à execução {item.origemId}.</p>}
       {(item.status === "SUBSTITUIDA" || item.substituidaPorId) && <p className="break-words text-sm text-slate-600 [overflow-wrap:anywhere]">Esta execução foi substituída{item.substituidaPorId ? ` pela execução ${item.substituidaPorId}` : ""}. Acompanhe a continuação; a origem não pode ser retomada.</p>}
@@ -116,7 +126,7 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
         <div className="space-y-2"><button type="button" className={secundario} disabled={ocupado} onClick={() => onRetentar(item.id)}>Retomar execução original</button>
           <p className="text-xs text-slate-500">Preserva a versão {item.versao.numero}, o motor {item.motor ?? "V1"} e o trabalho já registrado. Bloqueios exigem intervenção antes da retomada.</p></div>
         {onAplicarAtual && <div className="space-y-2"><button type="button" className={secundario} disabled={ocupado} onClick={() => onAplicarAtual(item.id)}>Aplicar versão atual e continuar</button>
-          <p className="text-xs text-slate-500">Cria uma continuação vinculada, com o mesmo motor e a mesma oferta. O servidor confere a compatibilidade do progresso.</p></div>}
+          <p className="text-xs text-slate-500">Cria uma continuação vinculada, com o mesmo motor, fluxo e contexto do trabalho. O servidor confere a compatibilidade do progresso.</p></div>}
       </div>}
     </div>
     {item.motor === "V2" && onCarregarEventos && <EventosExecucao id={item.id} carregar={onCarregarEventos} />}

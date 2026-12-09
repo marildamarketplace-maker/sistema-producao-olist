@@ -1,0 +1,62 @@
+import { z } from "zod";
+import {
+  CAPACIDADE_WORKER_V2, checkpointV2Schema, eventoV2Schema, operacaoWorkerV2Schema,
+  respostaConfiguracaoV2Schema, respostaReservaV2Schema, trabalhoV2Schema, versoesTrabalhoV2Schema,
+} from "./protocolo-v2";
+import {
+  CAPACIDADE_ETAPAS_V2, CAPACIDADE_IMPULSIONAMENTO_V2, checkpointEtapasV2Schema,
+  recursoEtapaV2Schema, respostaEtapasV2Schema,
+} from "./etapas-v2";
+
+export const CAPACIDADES_CONSUMIDOR_V2 = [CAPACIDADE_WORKER_V2, CAPACIDADE_ETAPAS_V2, CAPACIDADE_IMPULSIONAMENTO_V2] as const;
+const capacidadeSchema = z.enum(CAPACIDADES_CONSUMIDOR_V2);
+const capacidadesSchema = z.array(capacidadeSchema).min(1).max(3).refine(v => new Set(v).size === v.length);
+export const respostaConfiguracaoConsumidorV2Schema = respostaConfiguracaoV2Schema.extend({ capacidades: capacidadesSchema });
+export type RespostaConfiguracaoConsumidorV2 = z.infer<typeof respostaConfiguracaoConsumidorV2Schema>;
+const versao = z.string().regex(/^[a-zA-Z0-9._+-]{1,80}$/);
+const posse = { protocolo: z.literal(2), reserva: z.uuid() };
+const cas = { ...posse, revisaoEsperada: z.number().int().nonnegative() };
+const fasePreparadaEtapas = z.object({ tipo: z.literal("fase_preparada"), fase: z.literal("EXECUTAR"), hashPromptFase: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export const eventoConsumidorV2Schema = z.union([eventoV2Schema, fasePreparadaEtapas]);
+
+export const trabalhoEtapasV2Schema = z.object({
+  execucaoId: z.uuid(), reserva: z.uuid(), revisao: z.number().int().nonnegative(),
+  fluxo: z.enum(["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO"]), checkpoint: checkpointEtapasV2Schema,
+  markdown: z.string().trim().min(1).max(64_000).refine(v => !v.includes("\0")),
+  timeoutMs: z.number().int().min(10_000).max(300_000), versoes: versoesTrabalhoV2Schema,
+}).strict().refine(v => v.fluxo === v.checkpoint.fluxo, "Checkpoint incompatível com o fluxo reservado.");
+export type TrabalhoEtapasV2 = z.infer<typeof trabalhoEtapasV2Schema>;
+export const trabalhoConsumidorV2Schema = z.union([trabalhoV2Schema, trabalhoEtapasV2Schema]);
+export type TrabalhoConsumidorV2 = z.infer<typeof trabalhoConsumidorV2Schema>;
+export const respostaReservaConsumidorV2Schema = z.object({ trabalho: trabalhoConsumidorV2Schema.nullable(), aguardarMs: respostaReservaV2Schema.shape.aguardarMs }).strict();
+
+export const operacaoConsumidorV2Schema = z.union([
+  operacaoWorkerV2Schema,
+  z.object({ protocolo: z.literal(2), acao: z.literal("validar"), capacidades: capacidadesSchema }).strict(),
+  z.object({ protocolo: z.literal(2), acao: z.literal("reservar"),
+    capacidades: capacidadesSchema, workerBuild: versao, cli: versao }).strict(),
+  z.object({ ...cas, acao: z.literal("intencao"), idOperacao: z.uuid(), tipo: z.literal("EXECUTAR_ETAPA"), recurso: recursoEtapaV2Schema }).strict(),
+  z.object({ ...cas, acao: z.literal("checkpoint"), checkpoint: checkpointEtapasV2Schema }).strict(),
+  z.object({ ...posse, acao: z.literal("eventos"), eventos: z.array(eventoConsumidorV2Schema).min(1).max(30) }).strict(),
+  z.object({ ...cas, acao: z.literal("finalizar"), desfecho: respostaEtapasV2Schema.shape.desfecho,
+    resultado: z.string().trim().min(1).max(2_000).refine(v => !v.includes("\0")),
+    resumoWhatsapp: z.string().trim().min(1).max(360).refine(v => !v.includes("\0")),
+    checkpoint: checkpointEtapasV2Schema.nullable(), encerramentoComprovado: z.boolean(), idOperacao: z.uuid().nullable() }).strict(),
+]);
+export type OperacaoConsumidorV2 = z.infer<typeof operacaoConsumidorV2Schema>;
+
+/** A capacidade é negociada antes do claim: consumidores antigos só recebem ofertas. */
+export function fluxosSuportadosV2(capacidades: readonly string[]): string[] {
+  return [
+    ...(capacidades.includes(CAPACIDADE_WORKER_V2) ? ["SHOPEE_OFERTA_RELAMPAGO"] : []),
+    ...(capacidades.includes(CAPACIDADE_ETAPAS_V2) ? ["HABILIDADE_ETAPAS"] : []),
+    ...(capacidades.includes(CAPACIDADE_IMPULSIONAMENTO_V2) ? ["SHOPEE_IMPULSIONAMENTO"] : []),
+  ];
+}
+
+export function checkpointDoFluxoV2(fluxo: string | null, dado: unknown) {
+  if (fluxo === "SHOPEE_OFERTA_RELAMPAGO") return checkpointV2Schema.parse(dado);
+  const checkpoint = checkpointEtapasV2Schema.parse(dado);
+  if (checkpoint.fluxo !== fluxo) throw new Error("Checkpoint fora do fluxo ancorado.");
+  return checkpoint;
+}

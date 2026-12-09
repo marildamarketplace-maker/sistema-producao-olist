@@ -21,14 +21,19 @@ export const habilidadeSchema = z.object({
   markdown: z.string().min(1).max(32_000).refine((texto) => texto.trim().length > 0 && !texto.includes("\0")),
 });
 
+export const fluxosRotinaV2 = ["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO", "SHOPEE_OFERTA_RELAMPAGO"] as const;
+export const fluxoRotinaV2Schema = z.enum(fluxosRotinaV2);
+export type FluxoRotinaV2 = z.infer<typeof fluxoRotinaV2Schema>;
+
 export const rotinaSchema = z.object({
   nome: z.string().trim().min(1).max(120),
   habilidadeId: z.uuid(),
   horarios: horariosSchema,
   ativa: z.boolean().default(false),
   motor: z.enum(["V1", "V2"]).default("V1"),
-  fluxo: z.literal("SHOPEE_OFERTA_RELAMPAGO").nullable().default(null),
-}).refine((v) => v.motor === "V2" ? v.fluxo === "SHOPEE_OFERTA_RELAMPAGO" : v.fluxo === null,
-  { message: "V2 exige o fluxo de ofertas Shopee; V1 preserva o executor original.", path: ["motor"] });
+  fluxo: fluxoRotinaV2Schema.nullable().optional(),
+}).transform((v) => ({ ...v, fluxo: v.fluxo === undefined ? v.motor === "V2" ? "HABILIDADE_ETAPAS" as const : null : v.fluxo }))
+  .refine((v) => v.motor === "V2" ? v.fluxo !== null : v.fluxo === null,
+    { message: "Escolha um fluxo para o V2; o V1 preserva a execução por prompt sem fluxo de etapas.", path: ["fluxo"] });
 
 export const statusExecucao = ["PENDENTE", "EM_EXECUCAO", "AGUARDANDO_RETRY", "CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "QUARENTENA", "SUBSTITUIDA"] as const;

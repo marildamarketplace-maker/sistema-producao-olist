@@ -8,11 +8,14 @@ const auth = { session: { access_token: "token-ficticio" }, usuario: { ativo: tr
   podeGerenciarRotinas: !params.has("semPermissao"), podeIntervirAutomatizacao: !params.has("semPermissao") } };
 export function useAuth() { return auth; }
 
-const controle = { chamadas: [] as { caminho: string; metodo: string; dados: Record<string, unknown> | null }[], falharEventos: params.has("erroEventos"), falharTentativas: params.has("erroTentativas") };
+const controle = { chamadas: [] as { caminho: string; metodo: string; dados: Record<string, unknown> | null }[], falharEventos: params.has("erroEventos"), falharTentativas: params.has("erroTentativas"), falharTeste: params.has("erroTeste") };
 Object.assign(window, { automatizacaoTeste: controle });
 let recurso = { modo: "V1", estado: params.has("ocupado") ? "OCUPADO" : "QUARENTENA", revisao: 3, motivo: "Chamada anterior excedeu o tempo limite.", execucaoId: "execucao-v2" };
 let status = params.has("substituida") ? "SUBSTITUIDA" : params.has("quarentena") ? "QUARENTENA" : "BLOQUEADA";
-const rotina = { id: "rotina-v2", revisao: "a".repeat(64), nome: "Ofertas da Shopee com nome longo para conferir a leitura no celular", habilidadeId: "habilidade", ativa: false, arquivada: false, horarios: [{ dia: 1, hora: "08:00" }] };
+const fluxo = params.get("fluxo");
+const rotina = { id: "rotina-v2", revisao: "a".repeat(64), nome: "Ofertas da Shopee com nome longo para conferir a leitura no celular", habilidadeId: "habilidade", ativa: false, arquivada: false, horarios: [{ dia: 1, hora: "08:00" }],
+  ...(fluxo ? { motor: "V2", fluxo } : {}),
+};
 const tentativas = params.has("muitasTentativas") ? Array.from({ length: 23 }, (_, indice) => ({
   id: `tentativa-${23 - indice}`, iniciadaEm: new Date(Date.parse("2026-12-04T12:00:00Z") - indice * 60_000).toISOString(),
   encerradaEm: "2026-12-04T12:05:00Z", status: "FALHA_FINAL", resultado: `Resultado histórico ${23 - indice}`,
@@ -27,6 +30,10 @@ window.fetch = async (input, init) => {
   controle.chamadas.push({ caminho: `${caminho}${endereco.search}`, metodo, dados });
   if (caminho === "rotinas") return Response.json(metodo === "GET" ? [rotina] : { ok: true });
   if (caminho === "habilidades") return Response.json([{ id: "habilidade", nome: "Criar ofertas relâmpago Shopee", arquivada: false }]);
+  if (caminho === "testar-rotina") {
+    if (controle.falharTeste) return Response.json({ error: "A execução antiga usa V1 e não pode ser executada pelo worker V2. Confira o Histórico." }, { status: 409 });
+    return Response.json({ id: "execucao-manual-confirmada", situacao: "NA_FILA", motor: rotina.motor ?? "V1", fluxo: rotina.fluxo ?? null });
+  }
   if (caminho === "recurso-browser") {
     if (metodo === "PATCH") {
       if (params.has("conflito")) return Response.json({ error: "O navegador ainda possui chamada ativa." }, { status: 409 });

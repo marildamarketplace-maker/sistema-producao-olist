@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { carregarAmbienteWorkerV2, ErroInicializacaoWorkerV2, prepararWorkerV2 } from "../src/lib/automatizacao/inicializacao-worker-v2";
-import type { OperacaoWorkerV2 } from "../src/lib/automatizacao/protocolo-v2";
+import { CAPACIDADES_CONSUMIDOR_V2, type OperacaoConsumidorV2 } from "../src/lib/automatizacao/protocolo-fluxos-v2";
 
 const source: NodeJS.ProcessEnv = {
   NODE_ENV: "test", HOME: "/home/operador", PATH: "/usr/bin", CODEX_HOME: "/home/operador/.codex",
@@ -10,10 +10,12 @@ const source: NodeJS.ProcessEnv = {
 };
 const ajuda = "--json --output-schema --output-last-message --ephemeral --ignore-user-config";
 const hash = "a".repeat(40);
+const validacao = { protocolo: 2 as const, acao: "validar" as const, capacidades: [...CAPACIDADES_CONSUMIDOR_V2] };
+const respostaConfiguracao = { ok: true, protocolo: 2, modo: "V2", estado: "LIVRE", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] };
 type Opcoes = Parameters<typeof prepararWorkerV2>[0];
 
 function fixture(overrides: Partial<Opcoes> = {}) {
-  const chamadas: string[] = [], operacoes: OperacaoWorkerV2[] = [];
+  const chamadas: string[] = [], operacoes: OperacaoConsumidorV2[] = [];
   const opcoes: Opcoes = {
     source, cwd: "/checkout",
     identificarBuild: async (cwd) => { assert.equal(cwd, "/checkout"); chamadas.push("git"); return hash; },
@@ -34,7 +36,7 @@ function fixture(overrides: Partial<Opcoes> = {}) {
       assert.equal(token, source.AUTOMATIZACAO_WORKER_TOKEN);
       return async (corpo, timeoutMs) => {
         assert.equal(timeoutMs, 10_000); operacoes.push(corpo);
-        return { ok: true, protocolo: 2, modo: "V2", estado: "LIVRE" };
+        return respostaConfiguracao;
       };
     },
     ...overrides,
@@ -59,7 +61,7 @@ test("V2 reaproveita V1 e identifica build/CLI antes de validar MCP/API sem rese
   assert.equal(r.executable, "codex");
   assert.deepEqual(r.opcoesConsumidor, { tamanhoLote: 5, maxFasesPorProcesso: null });
   assert.deepEqual(f.chamadas, ["git", "--version", "exec --help", "login status", "cliente", "mcp"]);
-  assert.deepEqual(f.operacoes, [{ protocolo: 2, acao: "validar" }]);
+  assert.deepEqual(f.operacoes, [validacao]);
   assert.ok(r.browser.argsCodex.some(v => v === 'mcp_servers.browser.url="http://127.0.0.1:8931/mcp"'));
   assert.equal(source.AUTOMATIZACAO_BROWSER_ENABLED, undefined);
   assert.equal(source.AUTOMATIZACAO_WORKER_BUILD, undefined);
@@ -72,7 +74,7 @@ test("overrides explícitos, pin do CLI e limites do piloto continuam respeitado
     validarMcp: async o => { assert.equal(o.url, "http://127.0.0.1:9001/mcp"); },
     criarApi: ({ destino, token }) => {
       assert.equal(token, "token-v2"); assert.equal(destino.host, "outro.example.invalid");
-      return async () => ({ ok: true, protocolo: 2, modo: "V2", estado: "LIVRE" });
+      return async () => respostaConfiguracao;
     },
   });
   const r = await prepararWorkerV2(f.opcoes);
@@ -134,15 +136,19 @@ test("CLI incompatível, pin divergente ou autenticação por API key impedem pr
 
 test("modo V1, recurso ocupado/quarentena e backend incompatível impedem prontidão", async t => {
   for (const [resposta, codigo] of [
-    [{ ok: true, protocolo: 2, modo: "V1", estado: "LIVRE" }, "MODO_BROWSER"],
-    [{ ok: true, protocolo: 2, modo: "V2", estado: "OCUPADO" }, "BROWSER_OCUPADO"],
-    [{ ok: true, protocolo: 2, modo: "V2", estado: "QUARENTENA" }, "BROWSER_QUARENTENA"],
+    [{ ...respostaConfiguracao, modo: "V1" }, "MODO_BROWSER"],
+    [{ ...respostaConfiguracao, estado: "OCUPADO" }, "BROWSER_OCUPADO"],
+    [{ ...respostaConfiguracao, estado: "QUARENTENA" }, "BROWSER_QUARENTENA"],
+    [{ ok: true, protocolo: 2, modo: "V2", estado: "LIVRE" }, "API"],
+    [{ ...respostaConfiguracao, capacidades: [CAPACIDADES_CONSUMIDOR_V2[0]] }, "API"],
+    [{ ...respostaConfiguracao, capacidades: [CAPACIDADES_CONSUMIDOR_V2[0], CAPACIDADES_CONSUMIDOR_V2[0]] }, "API"],
+    [{ ...respostaConfiguracao, capacidades: ["nao-suportada"] }, "API"],
     [{ trabalho: null, aguardarMs: 30_000 }, "API"],
     [null, "API"],
   ] as const) await t.test(codigo, async () => {
-    const operacoes: OperacaoWorkerV2[] = [];
+    const operacoes: OperacaoConsumidorV2[] = [];
     const f = fixture({ criarApi: () => async corpo => { operacoes.push(corpo); return resposta; } });
-    await erroEsperado(f.opcoes, codigo); assert.deepEqual(operacoes, [{ protocolo: 2, acao: "validar" }]);
+    await erroEsperado(f.opcoes, codigo); assert.deepEqual(operacoes, [validacao]);
     assert.ok(!f.chamadas.includes("mcp"));
   });
 });
@@ -153,7 +159,7 @@ test("sinal cancelado impede consultas e cancelamento após MCP impede prontidã
   await assert.rejects(prepararWorkerV2(f.opcoes)); assert.deepEqual(f.chamadas, []);
   const proximo = new AbortController();
   const g = fixture({ signal: proximo.signal, validarMcp: async () => { proximo.abort(); } });
-  await assert.rejects(prepararWorkerV2(g.opcoes)); assert.deepEqual(g.operacoes, [{ protocolo: 2, acao: "validar" }]);
+  await assert.rejects(prepararWorkerV2(g.opcoes)); assert.deepEqual(g.operacoes, [validacao]);
 });
 
 test("arquivos privados seguem precedência processo > override V2 > base V1 sem executar conteúdo", async () => {

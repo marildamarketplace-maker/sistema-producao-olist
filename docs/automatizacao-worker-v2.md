@@ -1,8 +1,10 @@
-# Worker V2 de ofertas Shopee
+# Worker V2 de execução por etapas
 
-O V2 executa ofertas Shopee em fases limitadas, com intenção antes das ações
-comerciais, checkpoint persistido e reconciliação da mesma campanha. O V1 continua
-disponível pelo comando original. A instalação do código não ativa o V2.
+O V2 executa a habilidade selecionada em etapas limitadas, com intenção antes das
+ações externas, checkpoint persistido e reconciliação após interrupções. O fluxo
+genérico e os adaptadores de impulsionamento e ofertas Shopee usam esse controle.
+O V1 continua disponível pelo comando original. A instalação do código não ativa
+o V2 nem converte execuções existentes.
 
 Consultar também a [validação local e suas limitações](automatizacao-worker-v2-validacao.md).
 
@@ -13,7 +15,7 @@ Consultar também a [validação local e suas limitações](automatizacao-worker
 | Comando | `pnpm worker:automatizacao` | `pnpm worker:automatizacao:v2` |
 | Entrypoint | `scripts/automatizacao-worker.ts` | `scripts/automatizacao-worker-v2.ts` |
 | Endpoint interno | `/api/interno/automatizacao` | `/api/interno/automatizacao-v2` |
-| Contrato | Prompt monolítico legado | Protocolo 2 e checkpoints versionados |
+| Contrato | Prompt monolítico legado | Protocolo 2 e checkpoints versionados por fluxo |
 | Rotinas existentes | Permanecem V1 | Exige seleção explícita no formulário |
 
 O iniciador `iniciar-worker.sh` mantém V1 por padrão. Use `iniciar-worker-v2.sh`
@@ -28,9 +30,20 @@ ocorrências; não converte tarefas pendentes, tentativas nem checkpoints. O ser
 filtra o motor antes da reserva, incluindo para consumidores V1 antigos que não
 conhecem os novos campos.
 
-O primeiro fluxo V2 é `SHOPEE_OFERTA_RELAMPAGO`. A habilidade pode conter instruções
-de outros canais, mas o prompt de cada fase limita a execução à Shopee. TikTok não
-é executado incidentalmente pelo V2.
+Motor e fluxo são escolhas separadas no formulário. O rótulo do motor V2 é
+**Execução por etapas com retomada**. Ao selecionar V2, o fluxo padrão é
+`HABILIDADE_ETAPAS`; o operador pode escolher um adaptador específico:
+
+| Fluxo | Trabalho autorizado |
+| --- | --- |
+| `HABILIDADE_ETAPAS` | Executar a habilidade selecionada, dividida em plano limitado, execução e verificação. Os alvos e ações são os da habilidade. |
+| `SHOPEE_IMPULSIONAMENTO` | Selecionar candidatos no ERP, impulsionar gratuitamente e conferir o cronômetro na Shopee. |
+| `SHOPEE_OFERTA_RELAMPAGO` | Preparar candidatos, reconhecer/criar a oferta, preencher e verificar produtos na mesma campanha Shopee. |
+
+O nome da rotina ou da habilidade não determina o adaptador por expressão ou
+palavra-chave. A seleção é explícita e precisa combinar com a habilidade. Ao
+editar, o fluxo já salvo é preservado. No fluxo de ofertas, instruções de outros
+canais não ampliam o escopo: a execução permanece limitada à Shopee.
 
 As responsabilidades permanecem pequenas: fila e persistência controlam transições,
 o runner conduz uma fase, o prompt define o trabalho comercial e a interface expõe
@@ -38,7 +51,61 @@ progresso (S). O protocolo permite acrescentar o V2 sem substituir o contrato V1
 (O/L). As operações têm contratos específicos (I), e fila, executor e relógio são
 injetáveis nos testes (D), sem criar uma hierarquia de classes.
 
-## Persistência e fases
+## Fluxo genérico e impulsionamento
+
+O checkpoint de etapas usa `versao: 2` e identifica o fluxo. O checkpoint legado
+de ofertas permanece em `versao: 1`; o histórico e os contratos de recuperação
+existentes são preservados. A versão do checkpoint é distinta do número do
+protocolo HTTP. Habilidade em etapas não transforma o worker em uma ferramenta
+com acesso irrestrito: as capacidades disponíveis e as regras da habilidade
+continuam limitando as ações possíveis.
+
+As fases são **PREPARAR**, **EXECUTAR** e **VERIFICAR**. A preparação registra o
+objetivo e um plano limitado. A execução processa somente a etapa autorizada e
+salva o progresso; uma mutação exige intenção persistida antes do despacho. A
+verificação confere o estado remoto antes de concluir. Uma interrupção força nova
+reconciliação; plano, alvos e confirmações não são apagados para reiniciar do zero.
+Mudanças de horário, isoladamente, não contam como avanço comercial. Login,
+CAPTCHA, ausência de dados/ferramenta ou efeito incerto devem
+ser relatados, sem inventar conclusão ou ampliar o escopo da habilidade.
+
+No impulsionamento Shopee, o saldo e a prioridade vêm exclusivamente dos produtos
+parados no ERP. O adaptador limita a ação a até quatro anúncios distintos, segundo
+as vagas reais, e confirma o cronômetro depois de reabrir o menu. Anúncios que já
+estavam impulsionados não são atribuídos à execução atual. Vagas esgotadas
+comprovadas encerram normalmente, inclusive com zero novas ações; não há espera
+de quatro horas nem tentativa de publicidade paga para contornar o limite.
+
+O histórico diferencia etapas confirmadas, anúncios impulsionados e anúncios
+habilitados em oferta. Campos de campanha e prazos futuros pertencem ao adaptador
+de ofertas; não são exigidos para rotinas genéricas ou impulsionamento.
+
+## Disparo pelo botão Testar rotina
+
+O botão enfileira trabalho real mesmo com a rotina pausada. O resultado do disparo
+aparece junto ao botão, com o motor efetivo, o identificador da execução e acesso
+ao Histórico. Enfileiramento não é conclusão. O worker correspondente e o modo
+liberado do navegador precisam estar disponíveis para consumir o trabalho.
+
+Uma execução anterior é reaproveitada somente com motor e fluxo compatíveis com
+o cadastro atual. Se a rotina mudou de V1 para V2, o botão informa conflito em vez
+de anunciar que uma execução antiga V1 rodará no consumidor V2. Não há conversão
+automática, exclusão de tentativas ou repetição de efeitos incertos. Em falha ou
+bloqueio de uma execução V2, use as ações separadas de retomada no Histórico.
+
+Se a rotina antiga já tem uma execução V1 pendente, mantenha seu histórico e
+configure uma rotina V2 separada para o piloto, com a habilidade e o fluxo corretos.
+Para impulsionar, escolha **Impulsionamento gratuito Shopee**, preservando a rotina
+antiga pausada. Não inicie consumidores V1 e V2 no mesmo perfil para tentar
+destravar a fila. Alterar o nome de uma rotina não altera seu fluxo ou a execução
+já persistida.
+
+O feedback fica no cartão da rotina em desktop e mobile, com mensagens de estado
+e erro acessíveis, controles de pelo menos 44 px e quebra de identificadores
+longos. Não há polling ou consulta adicional para produzir esse retorno: ele usa
+os campos pequenos da própria resposta do disparo.
+
+## Persistência e fases de ofertas Shopee
 
 1. **Preparar:** conferir loja, acesso, ofertas existentes e período; consultar o
    calendário e o saldo físico do ERP, com paginação limitada. Sem candidatos
@@ -174,8 +241,9 @@ certifica o que a Shopee salvou; a conferência comercial continua obrigatória.
 Esta sequência exige implantação separada. Não iniciar o consumidor antes de
 aplicar o backend compatível e a migration revisada.
 
-1. Aplicar a migration aditiva do V2 pelo procedimento do projeto, publicar a API
-   compatível e conferir que V1 continua executando seus trabalhos legados.
+1. Aplicar as migrations aditivas do V2 e dos novos fluxos pelo procedimento do
+   projeto, publicar a API compatível e conferir que V1 continua executando seus
+   trabalhos legados. A ampliação dos CHECKs não converte registros existentes.
 2. Reutilizar a credencial V1 já cadastrada em `AUTOMATIZACAO_WORKERS`, sem alterar
    o valor da variável na Vercel. Entradas legadas sem `motores`, ou com `V1`, também
    autenticam o endpoint V2 no mesmo aplicativo. Uma credencial exclusiva `V2`
@@ -223,6 +291,10 @@ Antes da primeira reserva, o preflight confere configuração, build, CLI e opç
 necessárias, login ChatGPT e a API autenticada (`acao: validar`). A API lê somente
 o recurso de navegador do aplicativo, sem reservar tarefas, alterar leases ou
 trocar o motor. Modo V1, ocupação ou quarentena exigem a ação indicada no log.
+O consumidor novo anuncia as três capacidades e exige a confirmação delas na
+resposta; um backend que conhece apenas ofertas falha antes de conectar ao MCP
+ou reservar trabalho. A validação de consumidores antigos sem capacidades mantém
+o formato anterior da resposta.
 Só depois confere handshake MCP, as ferramentas configuradas e a conexão com
 Chromium listando abas, sem navegar ou alterar páginas. Encerra apenas sua sessão
 MCP; o Chromium independente por CDP permanece aberto. As chamadas são limitadas,
@@ -238,15 +310,16 @@ posse continuam sendo verificadas atomicamente ao reservar uma fase.
 
 O custo adicional é uma leitura de até um recurso por inicialização e chamadas
 MCP locais limitadas (sem mídia e sem varredura de catálogo). Não há novo polling;
-a resposta remota inclui somente protocolo, modo e estado. Não foi medido tráfego
+a resposta remota inclui protocolo, modo, estado e as capacidades solicitadas.
+Não foi medido tráfego
 real nem custo faturado da VM nesta alteração.
 
 Para separar a credencial no futuro, pode-se cadastrar uma entrada com
 `motores: ["V2"]` no servidor e definir `AUTOMATIZACAO_V2_WORKER_TOKEN` na VM.
 
 4. Parar V1 no perfil compartilhado e confirmar que não há chamadas em andamento.
-   Na interface, escolher o modo V2 e configurar explicitamente uma rotina Shopee
-   para V2. Não reativar V1 em paralelo no mesmo perfil.
+   Na interface, escolher o modo V2 e configurar explicitamente motor, fluxo e
+   habilidade da rotina. Não reativar V1 em paralelo no mesmo perfil.
 5. Para operação por systemd, revisar os caminhos de
    `docs/systemd/meury-worker-v2.service`, instalar a unidade e executar
    `systemctl daemon-reload` antes de habilitá-la. O serviço é separado do navegador
@@ -254,7 +327,10 @@ Para separar a credencial no futuro, pode-se cadastrar uma entrada com
    simultaneamente para o mesmo perfil.
 6. Para um piloto autorizado, configurar `AUTOMATIZACAO_V2_TAMANHO_LOTE=1` e
    `AUTOMATIZACAO_V2_MAX_FASES_POR_PROCESSO=1`. O processo executa uma fase e encerra
-   normalmente, preservando o trabalho na fila. Avançar pelas fases em execuções
+   normalmente, preservando o trabalho na fila. Habilidades genéricas e
+   impulsionamento já executam somente uma etapa por fase, independentemente do
+   tamanho de lote das ofertas. No impulsionamento, conferir a primeira ação por
+   cronômetro antes de continuar. Nas ofertas, avançar pelas fases em execuções
    controladas e reabrir a oferta após salvar o primeiro anúncio para comprovar as
    variantes. Esses limites não mudam a capacidade real nem tornam uma oferta
    parcial concluída. Remover o limite de fases por processo e restaurar o lote

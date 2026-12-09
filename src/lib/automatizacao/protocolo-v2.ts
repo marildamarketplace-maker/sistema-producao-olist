@@ -174,7 +174,7 @@ const eventoFerramentaV2Schema = z.object({
   itemId: z.string().regex(/^[a-f0-9]{64}$/).optional(), duracaoMs: z.number().finite().nonnegative().max(86_400_000).optional(),
 }).strict();
 export const processoNaoIniciadoV2Schema = z.object({ tipo: z.literal("processo_nao_iniciado"), processoIniciado: z.literal(false),
-  motivo: z.enum(["EXECUTAVEL_AUSENTE", "PERMISSAO_NEGADA", "INICIALIZACAO_FALHOU", "PRAZO_ESGOTADO_ANTES_DESPACHO"]) }).strict();
+  motivo: z.enum(["EXECUTAVEL_AUSENTE", "PERMISSAO_NEGADA", "INICIALIZACAO_FALHOU", "PRAZO_ESGOTADO_ANTES_DESPACHO", "ESTADO_DESATUALIZADO_ANTES_DESPACHO"]) }).strict();
 export type ProvaProcessoNaoIniciadoV2 = z.infer<typeof processoNaoIniciadoV2Schema>;
 export const eventoV2Schema = z.union([eventoFerramentaV2Schema, z.object({ tipo: z.literal("fase_preparada"), fase: faseV2Schema, hashPromptFase: z.string().regex(/^[a-f0-9]{64}$/) }).strict(), processoNaoIniciadoV2Schema]);
 export const operacaoWorkerV2Schema = z.discriminatedUnion("acao", [

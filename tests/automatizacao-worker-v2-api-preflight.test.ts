@@ -3,6 +3,18 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { CAPACIDADES_CONSUMIDOR_V2, operacaoConsumidorV2Schema, respostaConfiguracaoConsumidorV2Schema } from "../src/lib/automatizacao/protocolo-fluxos-v2";
+
+test("preflight negocia capacidades sem quebrar a operação legada de validação", () => {
+  assert.deepEqual(operacaoConsumidorV2Schema.parse({ protocolo: 2, acao: "validar" }), { protocolo: 2, acao: "validar" });
+  assert.deepEqual(operacaoConsumidorV2Schema.parse({ protocolo: 2, acao: "validar", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] }),
+    { protocolo: 2, acao: "validar", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] });
+  for (const capacidades of [[], ["nao-suportada"], [CAPACIDADES_CONSUMIDOR_V2[0], CAPACIDADES_CONSUMIDOR_V2[0]]]) {
+    assert.equal(operacaoConsumidorV2Schema.safeParse({ protocolo: 2, acao: "validar", capacidades }).success, false);
+    assert.equal(respostaConfiguracaoConsumidorV2Schema.safeParse({ ok: true, protocolo: 2, modo: "V2", estado: "LIVRE", capacidades }).success, false);
+  }
+  assert.equal(respostaConfiguracaoConsumidorV2Schema.safeParse({ ok: true, protocolo: 2, modo: "V2", estado: "LIVRE" }).success, false);
+});
 
 test("preflight V2 consulta somente o recurso do aplicativo sem transação ou mutação", async (t) => {
   // O adapter nunca conecta: a única consulta permitida é substituída pelo mock.
@@ -47,6 +59,14 @@ test("preflight V2 consulta somente o recurso do aplicativo sem transação ou m
     assert.equal(transacao.mock.callCount(), 0);
   });
 
+  await t.test("capacidade anunciada é respondida com somente uma leitura e sem mutações", async sub => {
+    const consulta = sub.mock.fn(async () => base);
+    Object.defineProperty(db.recursoBrowserAutomatizacao, "findUnique", { value: consulta, configurable: true });
+    const resposta = await operarFilaV2(escopo, { protocolo: 2, acao: "validar", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] }, db);
+    assert.deepEqual(resposta, { ok: true, protocolo: 2, modo: "V2", estado: "LIVRE", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] });
+    assert.equal(consulta.mock.callCount(), 1); assert.equal(transacao.mock.callCount(), 0);
+  });
+
   await t.test("rota POST validar preserva autenticação, escopo e privacidade", async (sub) => {
     const { POST } = await import("../src/app/api/interno/automatizacao-v2/route");
     const credenciais = [
@@ -81,11 +101,19 @@ test("preflight V2 consulta somente o recurso do aplicativo sem transação ou m
       assert.equal(consultas.length, antes + 1);
       assert.deepEqual(consultas.at(-1)?.where, { aplicativoId });
     }
+    const antesCapacidades = consultas.length;
+    const comCapacidades = await POST(requisicao({ protocolo: 2, acao: "validar", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] }, credenciais[0].token));
+    assert.equal(comCapacidades.status, 200);
+    assert.deepEqual(await comCapacidades.json(), { ok: true, protocolo: 2, modo: "V2", estado: "LIVRE", capacidades: [...CAPACIDADES_CONSUMIDOR_V2] });
+    assert.equal(consultas.length, antesCapacidades + 1);
+    assert.deepEqual(consultas.at(-1)?.where, { aplicativoId: credenciais[0].aplicativoId });
     const antesInvalida = consultas.length;
     const invalida = await POST(requisicao({ protocolo: 2, acao: "validar", aplicativoId: credenciais[1].aplicativoId }, credenciais[0].token));
     assert.equal(invalida.status, 400);
     assert.equal(await invalida.text(), "");
     assert.equal(consultas.length, antesInvalida);
+    const capacidadeInvalida = await POST(requisicao({ protocolo: 2, acao: "validar", capacidades: ["nao-suportada"] }, credenciais[0].token));
+    assert.equal(capacidadeInvalida.status, 400); assert.equal(consultas.length, antesInvalida);
 
     falhar = true;
     const falha = await POST(requisicao(undefined, credenciais[0].token));

@@ -3,7 +3,42 @@
 Verificação realizada em 04/12/2026. Não representa implantação, liberação do
 navegador da VM ou comprovação de ofertas salvas na Shopee.
 
-## Resultado
+## Ampliação dos fluxos e retorno do disparo manual — 09/12/2026
+
+Verificação local da interface e do contrato de rotinas, com APIs simuladas:
+
+- V1 permanece padrão, com fluxo nulo. V2 sem fluxo explícito usa
+  `HABILIDADE_ETAPAS`; os adaptadores Shopee são escolhas separadas e nomes de
+  habilidades não mudam o fluxo automaticamente.
+- Editar preserva o fluxo existente. O formulário apresenta motor e fluxo com
+  rótulos separados e controles de pelo menos 44 px.
+- O disparo manual apresenta motor, ID e Histórico junto ao cartão; o erro 409
+  também fica junto ao botão. Nenhum retorno substitui a confirmação comercial.
+- O histórico apresenta contadores de etapas, impulsionamento ou ofertas de acordo
+  com o fluxo, preservando o formato legado de ofertas.
+- Passaram 15 testes de contrato e renderização estática e quatro testes em Chrome
+  headless com APIs simuladas. Foram conferidos 360 e 1280 px, temas claro/escuro,
+  ausência de overflow, seleção de fluxo, edição, feedback local e teclado.
+
+O Chrome precisou executar fora do sandbox, em perfil descartável. Não houve
+acesso a marketplaces, credenciais reais, operação de worker consumidor ou
+mutação de produção. A emulação de viewport não comprova uso em aparelho real.
+Esses resultados se somam ao registro histórico abaixo; não validam implantação
+do backend nem aplicação das novas migrations.
+
+Na integração do consumidor e da fila foram conferidos os três fluxos, a negociação
+de capacidades na partida e no claim, isolamento por aplicativo, CAS, uma etapa
+ancorada por reserva, snapshots, idempotência de intenções e provas de encerramento.
+O orçamento permite falhas recuperáveis com reconciliação intermediária sem
+esgotar prematuramente a próxima tentativa; os limites de falhas/fases permanecem.
+
+As regressões de banco executaram 33 casos em PostgreSQL WASM descartável: 21 do
+fluxo anterior e 12 da ampliação. A migration nova teve preservação e rollback
+testados, sem DML de produção. Build, TypeScript e ESLint do escopo passaram.
+O typecheck foi concluído depois do build, pois ambos não podem disputar a geração
+de `.next/types`. Não foram executados Codex pago, MCP real ou ações na Shopee.
+
+## Resultado anterior — 04/12/2026
 
 | Verificação | Resultado |
 | --- | --- |
