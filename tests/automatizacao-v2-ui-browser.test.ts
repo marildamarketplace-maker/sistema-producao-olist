@@ -103,6 +103,101 @@ test("disparo manual mostra motor e erro junto à rotina e preserva o fluxo ao e
   assert.deepEqual(cdp.erros, []);
 });
 
+test("troca de configuração exige duas confirmações e envia uma única nova execução", { skip: !chrome, timeout: 90000 }, async (t) => {
+  const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/automatizacao-v2-browser.tsx", [dependencias]);
+  const avaliar = <T,>(codigo: string) => cdp.avaliar<T>(codigo);
+  const iniciar = botao("Iniciar nova execução com a configuração atual");
+  const encerradas = '[...document.querySelectorAll("label")].find(l=>l.textContent.includes("chamadas da execução anterior estão encerradas")).querySelector("input")';
+  const conferido = '[...document.querySelectorAll("label")].find(l=>l.textContent.includes("resultado anterior no marketplace")).querySelector("input")';
+  for (const largura of [360, 1280]) for (const tema of ["light", "dark"]) {
+    await cdp.pedir("Emulation.setDeviceMetricsOverride", { width: largura, height: 900, deviceScaleFactor: 1, mobile: largura < 768 });
+    await cdp.pedir("Page.navigate", { url: `${url}?fluxo=SHOPEE_IMPULSIONAMENTO&erroTeste&tema=${tema}` });
+    await ate(() => avaliar<boolean>(`${botao("Testar rotina")} !== undefined`), "Rotina não carregou");
+    await avaliar(`${botao("Testar rotina")}.click()`);
+    await ate(() => avaliar<boolean>(`${iniciar} !== undefined`), "Ação da configuração atual não apareceu");
+    assert.equal(await avaliar(`${iniciar}.disabled`), true);
+    assert.equal(await avaliar(`${encerradas}.checked || ${conferido}.checked`), false);
+    assert.equal(await avaliar('document.body.textContent.includes("Execução anterior: motor V1")'), true);
+    assert.equal(await avaliar('document.body.textContent.includes("Configuração atual: motor V2 · Impulsionamento gratuito Shopee")'), true);
+    assert.ok(await avaliar(`${iniciar}.getBoundingClientRect().height >= 44`));
+    await avaliar(`${encerradas}.focus()`);
+    await cdp.pedir("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+    await cdp.pedir("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+    assert.equal(await avaliar(`${encerradas}.checked`), true);
+    assert.equal(await avaliar(`${iniciar}.disabled`), true);
+    await avaliar(`${iniciar}.click()`);
+    assert.equal(await avaliar('window.automatizacaoTeste.chamadas.filter(c=>c.caminho.includes("acao=usar_atual")).length'), 0);
+    await avaliar(`${conferido}.click()`);
+    assert.equal(await avaliar(`${iniciar}.disabled`), false);
+    await avaliar(`${encerradas}.click()`);
+    assert.equal(await avaliar(`${iniciar}.disabled`), true);
+    await avaliar(`${encerradas}.click(); ${iniciar}.click()`);
+    await ate(() => avaliar<boolean>('document.body.textContent.includes("execucao-nova-confirmada")'), "Nova execução não foi identificada");
+    assert.deepEqual(await avaliar('window.automatizacaoTeste.chamadas.find(c=>c.caminho.includes("acao=usar_atual")).dados'), {
+      execucaoAnteriorId: "11111111-1111-4111-8111-111111111111", revisaoRotina: "a".repeat(64), confirmarEncerramento: true, confirmarEstadoRemoto: true,
+    });
+    assert.equal(await avaliar('window.automatizacaoTeste.chamadas.filter(c=>c.caminho.startsWith("testar-rotina")).length'), 2);
+    assert.equal(await avaliar('window.automatizacaoTeste.chamadas.filter(c=>c.caminho==="rotinas"&&c.metodo==="GET").length'), 1);
+    assert.equal(await avaliar(`${iniciar} === undefined`), true);
+    assert.equal(await avaliar('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await avaliar('document.documentElement.classList.contains("dark")'), tema === "dark");
+  }
+  assert.deepEqual(cdp.erros, []);
+});
+
+test("nova configuração respeita revisão, permissões e recusa metadados inválidos", { skip: !chrome, timeout: 90000 }, async (t) => {
+  const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/automatizacao-v2-browser.tsx", [dependencias]);
+  const avaliar = <T,>(codigo: string) => cdp.avaliar<T>(codigo);
+  const iniciar = botao("Iniciar nova execução com a configuração atual");
+  const encerradas = '[...document.querySelectorAll("label")].find(l=>l.textContent.includes("chamadas da execução anterior estão encerradas")).querySelector("input")';
+  const conferido = '[...document.querySelectorAll("label")].find(l=>l.textContent.includes("resultado anterior no marketplace")).querySelector("input")';
+  async function abrir(query: string) {
+    await cdp.pedir("Page.navigate", { url: `${url}?fluxo=SHOPEE_OFERTA_RELAMPAGO&erroTeste&${query}` });
+    await ate(() => avaliar<boolean>(`${botao("Testar rotina")} !== undefined`), "Rotina não carregou");
+    await avaliar(`${botao("Testar rotina")}.click()`);
+    await ate(() => avaliar<boolean>('document.querySelector("article [role=alert]") !== null'), "Conflito não apareceu");
+  }
+  await abrir("");
+  await avaliar(`${encerradas}.click();${conferido}.click();${botao("Editar configuração")}.click()`);
+  assert.equal(await avaliar("document.activeElement === document.querySelector('input[maxlength=\"120\"]')"), true);
+  assert.equal(await avaliar(`${select("Fluxo V2")}.value`), "SHOPEE_OFERTA_RELAMPAGO");
+  await avaliar(`${select("Fluxo V2")}.value="SHOPEE_IMPULSIONAMENTO";${select("Fluxo V2")}.dispatchEvent(new Event("change",{bubbles:true}));${botao("Salvar rotina")}.click()`);
+  await ate(() => avaliar<boolean>('document.querySelector("article").textContent.includes("Fluxo: Impulsionamento gratuito Shopee")'), "Fluxo não foi salvo");
+  assert.equal(await avaliar(`${iniciar} === undefined`), true);
+  await avaliar(`${botao("Testar rotina")}.click()`);
+  await ate(() => avaliar<boolean>(`${iniciar} !== undefined`), "Conflito atualizado não apareceu");
+  assert.equal(await avaliar(`${encerradas}.checked || ${conferido}.checked`), false);
+  await avaliar(`${encerradas}.click();${conferido}.click();${iniciar}.click()`);
+  await ate(() => avaliar<boolean>('document.body.textContent.includes("execucao-nova-confirmada")'), "Nova execução não foi identificada");
+  assert.equal(await avaliar('window.automatizacaoTeste.chamadas.find(c=>c.caminho.includes("acao=usar_atual")).dados.revisaoRotina'), "b".repeat(64));
+
+  await abrir("erroInicio");
+  await avaliar(`${encerradas}.click();${conferido}.click();${iniciar}.click()`);
+  await ate(() => avaliar<boolean>('document.querySelector("article [role=alert]").textContent.includes("configuração mudou")'), "Conflito de revisão não apareceu");
+  assert.equal(await avaliar(`${iniciar} === undefined`), true);
+  await avaliar(`${botao("Testar rotina")}.click()`);
+  await ate(() => avaliar<boolean>(`${iniciar} !== undefined`), "Novo teste não recuperou o conflito");
+  assert.equal(await avaliar(`${encerradas}.checked || ${conferido}.checked`), false);
+  assert.equal(await avaliar(`${iniciar}.disabled`), true);
+
+  await abrir("conflitoInvalido");
+  assert.equal(await avaliar(`${iniciar} === undefined`), true);
+  await abrir("configuracaoDivergente");
+  assert.equal(await avaliar('document.querySelector("article").textContent.includes("Fluxo: Ofertas relâmpago Shopee")'), true);
+  assert.equal(await avaliar('document.body.textContent.includes("Configuração atual: motor V2 · Impulsionamento gratuito Shopee")'), true);
+  assert.equal(await avaliar('document.body.textContent.includes("Habilidade da nova execução: Impulsionar Produtos Gratuitamente | Shopee")'), true);
+  await abrir("execucaoAtiva");
+  assert.equal(await avaliar(`${iniciar} === undefined`), true);
+  await abrir("semGerenciar");
+  assert.equal(await avaliar(`${botao("Editar configuração")} === undefined`), true);
+  assert.equal(await avaliar(`${iniciar} !== undefined`), true);
+  await cdp.pedir("Page.navigate", { url: `${url}?semPermissao&erroTeste&fluxo=SHOPEE_IMPULSIONAMENTO` });
+  await ate(() => avaliar<boolean>('document.querySelector("article") !== null'), "Rotina não carregou sem permissão");
+  assert.equal(await avaliar(`${botao("Testar rotina")} === undefined`), true);
+  assert.equal(await avaliar(`${iniciar} === undefined`), true);
+  assert.deepEqual(cdp.erros, []);
+});
+
 test("histórico V2 preserva ações distintas e carrega eventos somente ao abrir", { skip: !chrome, timeout: 90000 }, async (t) => {
   const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/automatizacao-v2-browser.tsx", [dependencias]);
   const avaliar = <T,>(codigo: string) => cdp.avaliar<T>(codigo);

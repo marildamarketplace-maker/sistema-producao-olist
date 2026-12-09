@@ -89,16 +89,26 @@ liberado do navegador precisam estar disponíveis para consumir o trabalho.
 
 Uma execução anterior é reaproveitada somente com motor e fluxo compatíveis com
 o cadastro atual. Se a rotina mudou de V1 para V2, o botão informa conflito em vez
-de anunciar que uma execução antiga V1 rodará no consumidor V2. Não há conversão
-automática, exclusão de tentativas ou repetição de efeitos incertos. Em falha ou
-bloqueio de uma execução V2, use as ações separadas de retomada no Histórico.
+de anunciar que uma execução antiga V1 rodará no consumidor V2. O conflito exibe a
+configuração anterior e a atual no próprio cartão. Primeiro confira o fluxo
+salvo: para impulsionar, escolha **Impulsionamento gratuito Shopee** em Editar.
 
-Se a rotina antiga já tem uma execução V1 pendente, mantenha seu histórico e
-configure uma rotina V2 separada para o piloto, com a habilidade e o fluxo corretos.
-Para impulsionar, escolha **Impulsionamento gratuito Shopee**, preservando a rotina
-antiga pausada. Não inicie consumidores V1 e V2 no mesmo perfil para tentar
-destravar a fila. Alterar o nome de uma rotina não altera seu fluxo ou a execução
-já persistida.
+Para adotar a configuração atual na mesma rotina, o operador pode conferir o
+resultado remoto anterior, confirmar o encerramento das chamadas e usar **Iniciar
+nova execução com a configuração atual**. A operação marca a origem como
+`SUBSTITUIDA` e cria uma sucessora vinculada com a habilidade, versão, motor e
+fluxo atuais, em uma única transação. Preserva todo o histórico anterior; não
+copia checkpoint, intenção ou progresso de um fluxo incompatível. Repetir a mesma
+solicitação retorna a sucessora existente. A rotina mantém sua agenda e seu estado
+ativa/pausada; somente a nova execução é enfileirada para agora.
+
+As confirmações não contornam a validação do servidor. Reserva, worker ou tentativa
+em andamento, intenção aberta e navegador ocupado ou em quarentena impedem a
+substituição. A revisão da rotina evita usar uma configuração alterada depois do
+conflito. Não há conversão automática, exclusão de tentativas nem comprovação
+automática de efeitos remotos. Para retomar o mesmo trabalho V2, continuam
+disponíveis as ações separadas do Histórico. Não inicie consumidores V1 e V2 no
+mesmo perfil para tentar destravar a fila.
 
 O feedback fica no cartão da rotina em desktop e mobile, com mensagens de estado
 e erro acessíveis, controles de pelo menos 44 px e quebra de identificadores

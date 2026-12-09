@@ -10,10 +10,12 @@ import { aplicativoTemJob, CHAVES_JOB } from "@/lib/aplicativo-jobs";
 import { normalizarDestinatariosWhatsapp } from "@/lib/notification";
 import { ConflitoAutomatizacao, lerRecursoBrowser, trocarModoBrowser } from "@/lib/automatizacao/recurso-browser";
 import { retomarExecucao } from "@/lib/automatizacao/retomada-execucao";
+import { iniciarConfiguracaoAtual } from "@/lib/automatizacao/iniciar-configuracao-atual";
+import { conflitoTesteRotinaSchema, iniciarConfiguracaoAtualSchema, type ConflitoTesteRotina } from "@/lib/automatizacao/teste-rotina-contrato";
 
 type Contexto = { params: Promise<{ recurso: string }> };
 class ErroHttp extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly conflito?: ConflitoTesteRotina) { super(message); }
 }
 
 async function autorizar(request: Request) {
@@ -46,7 +48,9 @@ function erro(error: unknown) {
   if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
     return Response.json({ error: "Já existe uma execução para esse horário ou outra execução em aberto para a rotina." }, { status: 409 });
   }
-  if (error instanceof ErroHttp) return Response.json({ error: error.message }, { status: error.status });
+  if (error instanceof ErroHttp) return Response.json({ error: error.message,
+    ...(error.conflito ? { codigo: "CONFIGURACAO_DIVERGENTE", conflito: error.conflito } : {}),
+  }, { status: error.status });
   if (error instanceof z.ZodError || error instanceof SyntaxError) {
     return Response.json({ error: "Revise os campos informados." }, { status: 400 });
   }
@@ -204,9 +208,17 @@ async function alterar(request: Request, contexto: Contexto) {
     } else if (recurso === "testar-rotina" && request.method === "POST") {
       if (!usuario.podeIntervirAutomatizacao) throw new ErroHttp(403, "Acesso restrito.");
       const rotinaId = z.uuid().parse(new URL(request.url).searchParams.get("id"));
+      const acao = new URL(request.url).searchParams.get("acao");
+      if (acao === "usar_atual") {
+        const texto = await lerCorpoLimitado(request, 2_000);
+        if (texto === null) throw new ErroHttp(413, "O conteúdo excede o tamanho permitido.");
+        return Response.json(await iniciarConfiguracaoAtual(aplicativoId, rotinaId, iniciarConfiguracaoAtualSchema.parse(JSON.parse(texto))));
+      }
+      if (acao !== null) throw new ErroHttp(400, "Ação inválida.");
       const execucao = await prisma.$transaction(async (tx) => {
-        const [rotina] = await tx.$queryRaw<{ habilidadeId: string; motor: string; fluxo: string | null }[]>`
-          SELECT "habilidadeId", motor, fluxo FROM automatizacao_rotina
+        const [rotina] = await tx.$queryRaw<{ habilidadeId: string; motor: string; fluxo: string | null;
+          nome: string; ativa: boolean; horarios: Parameters<typeof revisaoRotina>[0]["horarios"] }[]>`
+          SELECT "habilidadeId", motor, fluxo, nome, ativa, horarios FROM automatizacao_rotina
           WHERE id = ${rotinaId}::uuid AND "aplicativoId" = ${aplicativoId}::uuid AND NOT arquivada
           FOR UPDATE
         `;
@@ -221,7 +233,9 @@ async function alterar(request: Request, contexto: Contexto) {
           select: { id: true, status: true, motor: true, fluxo: true },
         });
         if (existente && (existente.motor !== rotina.motor || existente.fluxo !== rotina.fluxo)) {
-          throw new ErroHttp(409, `Existe uma execução ${existente.motor} de outro fluxo nesta rotina. Ela foi preservada. Consulte o Histórico; para iniciar o fluxo atual ${rotina.motor}, use uma rotina separada, sem converter o trabalho anterior.`);
+          throw new ErroHttp(409, `Existe uma execução ${existente.motor} de outro fluxo nesta rotina. Ela foi preservada. Confira a configuração e o resultado anterior; para usar a configuração atual, inicie uma nova execução pela ação abaixo.`,
+            conflitoTesteRotinaSchema.parse({ execucaoAnterior: existente, revisaoRotina: revisaoRotina(rotina),
+              configuracaoAtual: { motor: rotina.motor, fluxo: rotina.fluxo, habilidadeId: rotina.habilidadeId } }));
         }
         if (existente && ["FALHA_FINAL", "BLOQUEADA"].includes(existente.status)) {
           if (existente.motor === "V2") throw new ErroHttp(409, "Use Retomar original ou Aplicar versão atual no histórico para continuar esta execução V2.");

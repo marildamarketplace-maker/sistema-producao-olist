@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/auth-provider";
 import type { FluxoRotinaV2, HorarioRotina } from "@/lib/automatizacao/contrato";
-import { botao, Feedback, painel, secundario, TelaAutomatizacao, useAutomatizacaoApi } from "@/components/automatizacao/compartilhado";
+import type { ConflitoTesteRotina } from "@/lib/automatizacao/teste-rotina-contrato";
+import { botao, ErroAutomatizacaoApi, Feedback, painel, secundario, TelaAutomatizacao, useAutomatizacaoApi } from "@/components/automatizacao/compartilhado";
 
 const dias = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const horarioNovo = { dia: 1, hora: "08:00" };
@@ -26,7 +27,8 @@ type Rotina = Omit<FormRotina, "motor" | "fluxo"> & { motor?: Motor; fluxo?: Flu
 type Habilidade = { id: string; nome: string; arquivada: boolean };
 type RecursoBrowser = { modo: Motor; estado: "LIVRE" | "OCUPADO" | "QUARENTENA"; revisao: number; motivo: string | null; execucaoId: string | null };
 type RespostaTeste = { id: string; situacao: string; motor: Motor; fluxo: Fluxo };
-type FeedbackTeste = { carregando: boolean; erro?: string; resposta?: RespostaTeste };
+type FeedbackTeste = { carregando: boolean; erro?: string; resposta?: RespostaTeste; conflito?: ConflitoTesteRotina;
+  confirmarEncerramento?: boolean; confirmarEstadoRemoto?: boolean };
 
 export default function RotinasPage() {
   return <TelaAutomatizacao titulo="Rotinas" descricao="Programe execuções semanais ou mensais no horário de São Paulo."><Rotinas /></TelaAutomatizacao>;
@@ -62,6 +64,7 @@ function Rotinas() {
       const acao = ativa === undefined ? "" : "&acao=status";
       const dados = ativa === undefined ? rotina : { ativa, revisao: rotina.revisao };
       await api(rotina.id ? `rotinas?id=${rotina.id}${acao}` : "rotinas", method, method === "DELETE" ? undefined : dados);
+      if (rotina.id) setTestes((atuais) => { const novos = { ...atuais }; delete novos[rotina.id]; return novos; });
       setForm(vazio);
       setSucesso(method === "DELETE" ? "Rotina arquivada." : "Rotina salva.");
       await carregar();
@@ -69,17 +72,37 @@ function Rotinas() {
     finally { setSalvando(false); }
   }
 
-  async function testar(id: string) {
+  async function testar(id: string, usarAtual = false) {
+    const anterior = testes[id];
+    if (usarAtual && (!anterior?.conflito || !anterior.confirmarEncerramento || !anterior.confirmarEstadoRemoto)) return;
     setSalvando(true);
     setErro("");
     setSucesso("");
-    setTestes((atuais) => ({ ...atuais, [id]: { carregando: true } }));
+    setTestes((atuais) => ({ ...atuais, [id]: { ...(usarAtual ? anterior : {}), carregando: true, erro: undefined } }));
     try {
-      const resposta = await api<RespostaTeste>(`testar-rotina?id=${id}`, "POST");
-      if (!resposta.id || (resposta.motor !== "V1" && resposta.motor !== "V2")) throw new Error("A resposta não identificou o motor da execução. Confira o Histórico e atualize o backend antes de tentar novamente.");
+      const resposta = await api<RespostaTeste>(`testar-rotina?id=${id}${usarAtual ? "&acao=usar_atual" : ""}`, "POST",
+        usarAtual && anterior?.conflito ? { execucaoAnteriorId: anterior.conflito.execucaoAnterior.id,
+          revisaoRotina: anterior.conflito.revisaoRotina, confirmarEncerramento: true, confirmarEstadoRemoto: true } : undefined);
+      if (!resposta || typeof resposta.id !== "string" || !resposta.id || (resposta.motor !== "V1" && resposta.motor !== "V2")) throw new Error("A resposta não identificou o motor da execução. Confira o Histórico e atualize o backend antes de tentar novamente.");
       setTestes((atuais) => ({ ...atuais, [id]: { carregando: false, resposta } }));
-    } catch (error) { setTestes((atuais) => ({ ...atuais, [id]: { carregando: false, erro: error instanceof Error ? error.message : "Não foi possível testar a rotina." } })); }
+    } catch (error) { setTestes((atuais) => ({ ...atuais, [id]: { carregando: false,
+      erro: error instanceof Error ? error.message : "Não foi possível testar a rotina.",
+      conflito: error instanceof ErroAutomatizacaoApi ? error.conflito : undefined,
+    } })); }
     finally { setSalvando(false); }
+  }
+
+  function confirmarTeste(id: string, campo: "confirmarEncerramento" | "confirmarEstadoRemoto", valor: boolean) {
+    setTestes((atuais) => {
+      const atual = atuais[id];
+      return atual?.conflito ? { ...atuais, [id]: { ...atual, [campo]: valor } } : atuais;
+    });
+  }
+
+  function editarRotina(item: Rotina) {
+    setForm({ ...item, motor: item.motor ?? "V1", fluxo: item.motor === "V2" ? item.fluxo ?? "HABILIDADE_ETAPAS" : null });
+    campoNome.current?.focus();
+    campoNome.current?.scrollIntoView({ block: "center" });
   }
 
   function salvar(evento: FormEvent) {
@@ -163,8 +186,27 @@ function Rotinas() {
         {feedback && <div className="min-w-0 space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm">
           {feedback.carregando && <p role="status">Solicitando execução…</p>}
           {feedback.erro && <p role="alert" className="break-words text-red-700">{feedback.erro}</p>}
+          {feedback.conflito && <div className="space-y-3">
+            <p>Execução anterior: motor {feedback.conflito.execucaoAnterior.motor}{feedback.conflito.execucaoAnterior.fluxo ? ` · ${nomesFluxos[feedback.conflito.execucaoAnterior.fluxo]}` : " · Execução por prompt"}.</p>
+            <p className="break-all">Execução a preservar: {feedback.conflito.execucaoAnterior.id}</p>
+            <p>Configuração atual: motor {feedback.conflito.configuracaoAtual.motor}{feedback.conflito.configuracaoAtual.motor === "V2" ? ` · ${nomesFluxos[feedback.conflito.configuracaoAtual.fluxo ?? "HABILIDADE_ETAPAS"]}` : " · Execução por prompt"}.</p>
+            <p className="break-words">Habilidade da nova execução: {habilidades.find(habilidade => habilidade.id === feedback.conflito?.configuracaoAtual.habilidadeId)?.nome ?? `ID ${feedback.conflito.configuracaoAtual.habilidadeId}`}.</p>
+            <p id={`nova-configuracao-${item.id}`}>Confira a habilidade e o fluxo antes de continuar. A execução anterior será preservada no Histórico como substituída. A nova execução começa pela preparação, sem reutilizar o checkpoint anterior.</p>
+            {usuario?.podeGerenciarRotinas && <button type="button" className={secundario} disabled={salvando} onClick={() => editarRotina(item)}>Editar configuração</button>}
+            {!["PENDENTE", "AGUARDANDO_RETRY", "FALHA_FINAL", "BLOQUEADA"].includes(feedback.conflito.execucaoAnterior.status)
+              ? <p>Confira e encerre as chamadas da execução anterior pelo Histórico antes de iniciar outra configuração.</p> : <>
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={salvando} checked={feedback.confirmarEncerramento ?? false}
+              onChange={evento => confirmarTeste(item.id, "confirmarEncerramento", evento.target.checked)} />Conferi que as chamadas da execução anterior estão encerradas.</label>
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={salvando} checked={feedback.confirmarEstadoRemoto ?? false}
+              onChange={evento => confirmarTeste(item.id, "confirmarEstadoRemoto", evento.target.checked)} />Conferi o resultado anterior no marketplace para evitar repetir ações.</label>
+            <button type="button" className={botao} aria-describedby={`nova-configuracao-${item.id}`}
+              disabled={salvando || !feedback.confirmarEncerramento || !feedback.confirmarEstadoRemoto}
+              onClick={() => void testar(item.id, true)}>Iniciar nova execução com a configuração atual</button>
+            </>}
+          </div>}
           {resposta && <div role="status" className="space-y-1">
             <p>{resposta.situacao === "EM_EXECUCAO" ? "Esta execução já está em andamento."
+              : resposta.situacao === "EXISTENTE" ? "A nova execução já foi registrada. Acompanhe o estado no Histórico."
               : resposta.situacao === "REENFILEIRADA" ? "Execução reenfileirada para agora, preservando a versão original da habilidade."
                 : "Execução na fila para agora. O worker do motor informado iniciará assim que estiver disponível."}</p>
             <p>Motor da execução: {resposta.motor}{resposta.fluxo ? ` · ${nomesFluxos[resposta.fluxo]}` : ""}</p>
@@ -174,7 +216,7 @@ function Rotinas() {
         </div>}
       </div>}
       {usuario?.podeGerenciarRotinas && !item.arquivada && <div className="flex flex-wrap gap-2">
-        <button className={secundario} disabled={salvando} onClick={() => { setForm({ ...item, motor: item.motor ?? "V1", fluxo: item.motor === "V2" ? item.fluxo ?? "HABILIDADE_ETAPAS" : null }); campoNome.current?.focus(); }}>Editar</button>
+        <button className={secundario} disabled={salvando} onClick={() => editarRotina(item)}>Editar</button>
         <button className={secundario} disabled={salvando} onClick={() => void alterar("PATCH", item, !item.ativa)}>{item.ativa ? "Pausar" : "Ativar"}</button>
         <button className={secundario} disabled={salvando} onClick={() => { if (window.confirm(`Arquivar ${item.nome}?`)) void alterar("DELETE", item); }}>Arquivar</button>
       </div>}

@@ -16,7 +16,8 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
     $queryRaw: async (_sql: TemplateStringsArray, ...values: string[]) => {
       locks++;
       assert.deepEqual(values, [rotinaId, aplicativoId]);
-      return encontrada ? [{ habilidadeId, motor: motorRotina, fluxo: fluxoRotina }] : [];
+      return encontrada ? [{ habilidadeId, motor: motorRotina, fluxo: fluxoRotina,
+        nome: "Rotina de teste", ativa: false, horarios: [{ dia: 1, hora: "08:00" }] }] : [];
     },
     execucaoAutomatizacao: {
       updateMany: async ({ where, data }: { where: { id: string; aplicativoId: string }; data: Record<string, unknown> }) => {
@@ -98,7 +99,12 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
     const antes = atualizacoes.length, total: number = criadas;
     const r = await executar();
     assert.equal(r.status, 409);
-    assert.match((await r.json()).error, /execução V1.*preservada/);
+    const retorno = await r.json();
+    assert.match(retorno.error, /execução V1.*preservada/);
+    assert.equal(retorno.codigo, "CONFIGURACAO_DIVERGENTE");
+    assert.deepEqual(retorno.conflito.execucaoAnterior, existente);
+    assert.deepEqual(retorno.conflito.configuracaoAtual, { motor: motorRotina, fluxo: fluxoRotina, habilidadeId });
+    assert.match(retorno.conflito.revisaoRotina, /^[a-f0-9]{64}$/);
     assert.equal(atualizacoes.length, antes); assert.equal(criadas, total);
     assert.equal(existente.motor, "V1"); assert.equal(existente.status, status);
   }
@@ -124,5 +130,20 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
   const antes = locks;
   usuario.podeIntervirAutomatizacao = false;
   assert.equal((await executar()).status, 403);
+  assert.equal(locks, antes);
+  const usarAtual = (corpo: unknown, acao = "usar_atual") => POST(new Request(
+    `https://erp.test/api/automatizacao/testar-rotina?id=${rotinaId}&acao=${acao}`, {
+      method: "POST", headers: { Authorization: "Bearer ficticio" }, body: JSON.stringify(corpo),
+    }), { params: Promise.resolve({ recurso: "testar-rotina" }) });
+  const entrada = { execucaoAnteriorId: resposta.id, revisaoRotina: "a".repeat(64), confirmarEncerramento: true, confirmarEstadoRemoto: true };
+  assert.equal((await usarAtual(entrada)).status, 403);
+  usuario.podeIntervirAutomatizacao = true;
+  for (const corpo of [
+    { ...entrada, confirmarEncerramento: false }, { ...entrada, confirmarEstadoRemoto: false },
+    { ...entrada, revisaoRotina: "inválida" }, { ...entrada, aplicativoId: randomUUID() },
+    { ...entrada, motor: "V2" }, { ...entrada, fluxo: "SHOPEE_IMPULSIONAMENTO" },
+  ]) assert.equal((await usarAtual(corpo)).status, 400);
+  assert.equal((await usarAtual(entrada, "inexistente")).status, 400);
+  assert.equal((await usarAtual({ ...entrada, texto: "x".repeat(2100) })).status, 413);
   assert.equal(locks, antes);
 });
