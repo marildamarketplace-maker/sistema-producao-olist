@@ -26,6 +26,7 @@ function boost() {
   if (cp.fluxo !== "SHOPEE_IMPULSIONAMENTO") throw new Error("Fixture incorreta");
   cp.objetivo = "Impulsionar até quatro anúncios gratuitos"; cp.criteriosConclusao = ["Cronômetro visível após reabrir Mais"];
   cp.reconciliacaoObrigatoria = false; cp.ultimaVerificacaoEm = iso; cp.fase = "EXECUTAR";
+  cp.impulsionamento.fonte.calendario = { origem: "CALENDARIO_DIVULGACAO", mes: 12, ano: 2026, atualizadoEm: iso };
   cp.plano = [etapa()];
   cp.impulsionamento.candidatos = [{ sku: "6629-F", estampa: "6629", saldoERP: 30, ordemERP: 0, anuncioId: "12345",
     estado: "PENDENTE", motivo: null, cronometroSegundos: null, verificadoEm: null }];
@@ -223,7 +224,7 @@ test("candidatos inelegíveis não esgotam a busca antes da cobertura completa",
   const cp = boost(); cp.fase = "VERIFICAR";
   cp.impulsionamento.candidatos[0] = { ...cp.impulsionamento.candidatos[0], estado: "INELEGIVEL", motivo: "Anúncio inativo", verificadoEm: iso };
   assert.equal(respostaEtapasV2Schema.safeParse(resposta(cp)).success, false);
-  cp.impulsionamento.fonte = { pagina: 2, paginasLidas: [1, 2], esgotada: true, coberturaCompleta: true };
+  cp.impulsionamento.fonte = { calendario: cp.impulsionamento.fonte.calendario, pagina: 2, paginasLidas: [1, 2], esgotada: true, coberturaCompleta: true };
   validarConclusaoEtapasV2(resposta(cp), agora);
   const coberturaInvalida = structuredClone(cp); coberturaInvalida.impulsionamento.fonte.coberturaCompleta = false;
   assert.equal(checkpointEtapasV2Schema.safeParse(coberturaInvalida).success, false);
@@ -272,6 +273,6 @@ test("schema JSON de saída é fechado e resumo não inclui o checkpoint complet
   };
   conferirObjetos(schema);
   const cp = preparado(), resumo = resumoEtapasV2(cp, 7);
-  assert.deepEqual(resumo, { fluxo: "HABILIDADE_ETAPAS", fase: "EXECUTAR", capacidade: 1, habilitados: 0, candidatos: 1, ultimaEvolucaoEm: iso, ofertaId: null, pendencia: null, revisao: 7 });
+  assert.deepEqual(resumo, { fluxo: "HABILIDADE_ETAPAS", fase: "EXECUTAR", capacidade: 1, habilitados: 0, vinculos: 0, descartes: 0, jaAtivos: 0, candidatos: 1, ultimaEvolucaoEm: iso, ofertaId: null, pendencia: null, revisao: 7 });
   assert.ok(!("plano" in resumo));
 });

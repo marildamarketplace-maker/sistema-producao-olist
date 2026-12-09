@@ -205,8 +205,8 @@ test("entrypoint anuncia capacidades e despacha ofertas legadas, habilidade gen�
     const prompt = await f.lerPrompt();
     if (executarFluxo === "SHOPEE_OFERTA_RELAMPAGO") assert.match(prompt, /calendário.*mês-fonte/);
     else if (executarFluxo === "SHOPEE_IMPULSIONAMENTO") {
-      assert.match(prompt, /Mais → Impulsionar Agora/); assert.match(prompt, /dashboard do ERP/);
-      assert.doesNotMatch(prompt, /Não use dashboard|Aplique exatamente 15%/);
+      assert.match(prompt, /Mais → Impulsionar Agora/); assert.match(prompt, /calendario\/divulgacao/); assert.match(prompt, /fonte.calendario/);
+      assert.doesNotMatch(prompt, /Aplique exatamente 15%/);
     } else {
       assert.match(prompt, /Fluxo: HABILIDADE_ETAPAS/);
       assert.doesNotMatch(prompt, /Somente Shopee, loja|Aplique exatamente 15%/);

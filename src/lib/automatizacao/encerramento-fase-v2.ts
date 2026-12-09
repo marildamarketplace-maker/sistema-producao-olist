@@ -1,3 +1,5 @@
+import { checkpointEtapasV2Schema } from "./etapas-v2";
+import { resolveuCandidato, restantePreparacao, MOTIVO_LIMITE_PREPARACAO } from "./preparacao-impulsionamento";
 import { Prisma, type ExecucaoAutomatizacao, type TentativaAutomatizacao } from "@prisma/client";
 import { LIMITES_V2 } from "./protocolo-v2";
 import { eventoConsumidorV2Schema } from "./protocolo-fluxos-v2";
@@ -51,6 +53,13 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
     try { o.validarConclusao(); }
     catch { throw new ConflitoAutomatizacao("A conclusão exige verificação remota atual e os critérios do fluxo."); }
   }
+  const cpAntes = ex.fluxo === "SHOPEE_IMPULSIONAMENTO" ? checkpointEtapasV2Schema.parse(anterior) : null;
+  const cpDepois = cpAntes ? checkpointEtapasV2Schema.parse(proximo) : null;
+  const resolveu = !!cpAntes && !!cpDepois && resolveuCandidato(cpAntes, cpDepois);
+  const emPreparacao = !!cpAntes && faseExecutada === "PREPARAR";
+  const preparacaoFases = emPreparacao ? resolveu ? 0 : ex.preparacaoFases + 1 : ex.preparacaoFases;
+  const preparacaoInicioEm = emPreparacao ? resolveu ? null : ex.preparacaoInicioEm ?? tentativa.iniciadaEm : ex.preparacaoInicioEm;
+  const limitePreparacao = emPreparacao && (restantePreparacao(ex, agora) <= 0 || !resolveu && restantePreparacao({ preparacaoInicioEm, preparacaoFases }, agora) <= 0);
   const avancou = o.progresso(proximo) !== (ex.hashInicioV2 ?? o.progresso(anterior));
   // Falha técnica e a leitura obrigatória de recuperação usam o orçamento de
   // falhas/fases; não esgotam a trava de progresso antes da próxima tentativa.
@@ -62,18 +71,21 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   const dentroLimites = ex.fasesV2 < LIMITES_V2.maxFases && (!ex.iniciadaV2 || agora.getTime() - ex.iniciadaV2.getTime() < LIMITES_V2.execucaoMs);
   const continua = op.desfecho === "CONTINUAR" && semProgresso < LIMITES_V2.repeticoesSemAvanco && dentroLimites;
   const retry = op.desfecho === "FALHA_RECUPERAVEL" && falhas < LIMITES_V2.falhasEtapa && dentroLimites;
-  const status = incerta ? "QUARENTENA" : sucesso ? "CONCLUIDA" : continua || retry ? "AGUARDANDO_RETRY" : op.desfecho === "BLOQUEADA" ? "BLOQUEADA" : "FALHA_FINAL";
+  const status = incerta ? "QUARENTENA" : ex.cancelamentoSolicitadoEm ? "CANCELADA" : limitePreparacao ? "FALHA_FINAL" : sucesso ? "CONCLUIDA" : continua || retry ? "AGUARDANDO_RETRY" : op.desfecho === "BLOQUEADA" ? "BLOQUEADA" : "FALHA_FINAL";
+  const resultadoFinal = ex.cancelamentoSolicitadoEm && !incerta ? "Cancelamento confirmado após encerramento das chamadas. Efeitos já confirmados foram preservados." : limitePreparacao && !incerta ? MOTIVO_LIMITE_PREPARACAO : op.resultado;
+  const resumoFinal = ex.cancelamentoSolicitadoEm && !incerta ? "Execução cancelada; efeitos confirmados preservados." : limitePreparacao && !incerta ? MOTIVO_LIMITE_PREPARACAO : op.resumoWhatsapp;
   const checkpoint = incerta || op.desfecho === "FALHA_RECUPERAVEL" ? o.reconciliar(proximo) : proximo;
   if (tamanhoCheckpointJsonbV2(checkpoint) > LIMITES_V2.checkpointBytes) throw new ConflitoAutomatizacao("Checkpoint final acima do limite em bytes de JSONB.");
   const revisao = ex.revisaoCheckpoint + 1;
   await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: {
     status, reserva: null, reservaAte: null, worker: null,
-    checkpointV2: json(checkpoint), resumoV2: json(o.resumo(checkpoint, revisao, sucesso && !incerta ? null : op.resultado.slice(0, 360))),
+    preparacaoFases, preparacaoInicioEm,
+    checkpointV2: json(checkpoint), resumoV2: json(o.resumo(checkpoint, revisao, status === "CONCLUIDA" ? null : resultadoFinal.slice(0, 360))),
     revisaoCheckpoint: revisao, falhasV2: falhas, semProgressoV2: semProgresso,
     intencaoV2: incerta ? ex.intencaoV2 ?? Prisma.DbNull : Prisma.DbNull,
     disponivelEm: new Date(agora.getTime() + (retry ? Math.min(300_000, LIMITES_V2.backoffInicialMs * 2 ** Math.max(0, falhas - 1)) : LIMITES_V2.backoffInicialMs)),
   } });
-  await tx.tentativaAutomatizacao.update({ where: { id: op.reserva }, data: { status, resultado: op.resultado, encerradaEm: agora } });
+  await tx.tentativaAutomatizacao.update({ where: { id: op.reserva }, data: { status, resultado: resultadoFinal, encerradaEm: agora } });
   await tx.recursoBrowserAutomatizacao.update({ where: { aplicativoId: escopo.aplicativoId }, data: {
     estado: incerta ? "QUARENTENA" : "LIVRE", reserva: incerta ? op.reserva : null, execucaoId: incerta ? ex.id : null,
     worker: incerta ? escopo.id : null, reservaAte: null, motivo: incerta ? "CHAMADA_OU_EFEITO_SEM_ENCERRAMENTO_COMPROVADO" : null,
@@ -81,6 +93,9 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   } });
   await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva,
     tipo: "FASE_ENCERRADA", dados: json({ fase: checkpoint.fase, revisao, motivo: status, idOperacao: op.idOperacao }) } });
-  await notificarFimV2(tx, escopo.aplicativoId, ex.rotinaId, op.reserva, status, op.resultado, op.resumoWhatsapp, tentativa.iniciadaEm);
+  if (cpAntes?.impulsionamento && cpDepois?.impulsionamento && cpDepois.impulsionamento.candidatos.some(c => c.estado === "CONFIRMADO" && !cpAntes.impulsionamento!.candidatos.some(a => a.anuncioId === c.anuncioId && a.estado === "CONFIRMADO"))) {
+    await tx.rotinaAutomatizacao.update({ where: { id: ex.rotinaId }, data: { impulsionamentoLiberadoEm: new Date(agora.getTime() + 14_400_000) } });
+  }
+  await notificarFimV2(tx, escopo.aplicativoId, ex.rotinaId, op.reserva, status, resultadoFinal, resumoFinal, tentativa.iniciadaEm);
   return { ok: true as const, revisao, status };
 }

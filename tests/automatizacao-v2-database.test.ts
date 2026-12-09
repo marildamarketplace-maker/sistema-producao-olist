@@ -26,6 +26,7 @@ test("V2: PostgreSQL isolado preserva V1, lease exclusiva, checkpoint CAS e linh
   for (const migration of ["20261110120000_automatizacao", "20261110130000_teste_rotina", "20261112204519_falha_automatizacao_por_ocorrencia", "20261114140000_bloqueio_automatizacao_por_ocorrencia", "20261204120000_automatizacao_v2"]) {
     await memory.exec(await readFile(`prisma/migrations/${migration}/migration.sql`, "utf8"));
   }
+  await memory.exec(await readFile("prisma/migrations/20261209160000_cancelamento_preparacao_v2/migration.sql", "utf8"));
   const server = new PGLiteSocketServer({ db: memory, path: join(dir, ".s.PGSQL.5432") });
   await Promise.race([server.start(), new Promise<never>((_, reject) => server.addEventListener("error", () => reject(new Error("Socket local indisponível."))))]);
   const db = new PrismaClient({ adapter: new PrismaPg({ host: dir, port: 5432, user: "postgres", database: "postgres", max: 1, options: "-c timezone=UTC" }) });
@@ -44,7 +45,7 @@ test("V2: PostgreSQL isolado preserva V1, lease exclusiva, checkpoint CAS e linh
   const ex1 = await db.execucaoAutomatizacao.create({ data: { aplicativoId: app, rotinaId: rotina1.id, versaoId: versao.id, previstoEm: new Date() } });
   const ex2 = await db.execucaoAutomatizacao.create({ data: { aplicativoId: app, rotinaId: rotina2.id, versaoId: versao.id, previstoEm: new Date(), motor: "V2", fluxo: "SHOPEE_OFERTA_RELAMPAGO" } });
   const escopo = { id: "worker-test", aplicativoId: app };
-  const reservar = () => operarFilaV2(escopo, { protocolo: 2, acao: "reservar", capacidades: ["ofertas-shopee.etapas.v1"], workerBuild: "test.1", cli: "0.1" }, db);
+  const reservar = () => operarFilaV2(escopo, { protocolo: 2, acao: "reservar", capacidades: ["ofertas-shopee.etapas.v2"], workerBuild: "test.1", cli: "0.1" }, db);
   await t.test("default e opt-in: V2 não reserva sem modo; V1 nunca consome V2", async () => {
     assert.equal(ex1.motor, "V1");
     assert.equal((await reservar())?.trabalho, null);

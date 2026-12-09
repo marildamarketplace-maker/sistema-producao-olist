@@ -16,10 +16,11 @@ export async function retomarExecucao(aplicativoId: string, id: string, aplicarA
     const origem = await tx.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: chave.id }, select: {
       id: true, status: true, substituidaPorId: true, motor: true, fluxo: true, checkpointV2: true, intencaoV2: true,
       rodada: true, fasesV2: true, falhasV2: true, semProgressoV2: true, iniciadaV2: true,
-      rotinaId: true, tipo: true, previstoEm: true, geracao: true, resumoV2: true,
+      rotinaId: true, tipo: true, previstoEm: true, geracao: true, resumoV2: true, cancelamentoSolicitadoEm: true,
     } });
     if (aplicarAtual && origem.substituidaPorId) return { id: origem.substituidaPorId, situacao: "EXISTENTE" };
     if (origem.substituidaPorId || origem.status === "SUBSTITUIDA") throw new ConflitoAutomatizacao("A execução foi substituída; use a sucessora no histórico.");
+    if (origem.cancelamentoSolicitadoEm) throw new ConflitoAutomatizacao("Execução com cancelamento solicitado não pode ser retomada. Reconcilie e inicie uma nova ocorrência.");
     if (!["FALHA_FINAL", "BLOQUEADA"].includes(origem.status)) throw new ConflitoAutomatizacao("A execução precisa estar encerrada antes da retomada.");
     const recurso = await tx.recursoBrowserAutomatizacao.findUnique({ where: { aplicativoId }, select: { estado: true } });
     if (recurso?.estado === "QUARENTENA" || recurso?.estado === "OCUPADO") throw new ConflitoAutomatizacao("Confirme o encerramento das chamadas no recurso do navegador antes de retomar.");
@@ -38,7 +39,7 @@ export async function retomarExecucao(aplicativoId: string, id: string, aplicarA
       } });
       await tx.execucaoAutomatizacao.update({ where: { id }, data: {
         status: "PENDENTE", disponivelEm: new Date(), tentativa: 0, rodada: { increment: 1 },
-        falhasV2: 0, semProgressoV2: 0,
+        falhasV2: 0, semProgressoV2: 0, preparacaoInicioEm: null, preparacaoFases: 0,
         ...(origem.motor === "V2" ? { iniciadaV2: null, fasesV2: 0, hashInicioV2: null } : {}),
         checkpointV2: checkpoint ? { ...checkpoint, fase: "PREPARAR" } : undefined,
       } });

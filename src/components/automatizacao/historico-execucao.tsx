@@ -8,7 +8,7 @@ import { LIMITE_PAGINA_HISTORICO, type VisualizacaoExecucaoHistorico } from "@/l
 
 export type { VisualizacaoExecucaoHistorico } from "@/lib/automatizacao/historico-navegacao";
 
-type ResumoEtapasHistorico = ResumoEtapasV2 & { etapaAtual?: string | null };
+type ResumoEtapasHistorico = Omit<ResumoEtapasV2, "vinculos" | "descartes" | "jaAtivos"> & { etapaAtual?: string | null; vinculos?: number; descartes?: number; jaAtivos?: number };
 
 export type ExecucaoHistorico = {
   id: string; status: string; tipo: string; previstoEm: string;
@@ -16,6 +16,7 @@ export type ExecucaoHistorico = {
   motor?: "V1" | "V2"; fluxo?: string | null; protocolo?: number | null;
   resumoV2?: ResumoV2 | ResumoEtapasHistorico | null; revisaoCheckpoint?: number;
   origemId?: string | null; substituidaPorId?: string | null;
+  cancelamentoSolicitadoEm?: string | null;
   totalTentativas?: number;
   tentativas: TentativaHistorico[];
 };
@@ -53,6 +54,7 @@ export function dataHistorico(valor: string) {
 }
 
 export const statusLabel: Record<string, string> = {
+  CONTINUACAO: "Continuação agendada", CANCELADA: "Cancelada", CANCELAMENTO_SOLICITADO: "Cancelamento solicitado",
   BLOQUEADA: "Intervenção necessária", PENDENTE: "Pendente", EM_EXECUCAO: "Em execução", AGUARDANDO_RETRY: "Aguardando retentativa",
   CONCLUIDA: "Concluída", FALHA_FINAL: "Falha final", RESERVA_EXPIRADA: "Reserva expirada",
   INDISPONIVEL: "Executor indisponível", SOBREPOSICAO: "Execução anterior em aberto",
@@ -77,10 +79,11 @@ export function SituacaoHistorico({ status }: { status: string }) {
   </span>;
 }
 
-export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onAplicarAtual, onCarregarEventos, onCarregarTentativas, visualizacao, onVisualizacaoChange, atualizacao = 0, detalhesHref }: {
+export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onAplicarAtual, onCancelar, onCarregarEventos, onCarregarTentativas, visualizacao, onVisualizacaoChange, atualizacao = 0, detalhesHref }: {
   item: ExecucaoHistorico; podeIntervir: boolean; ocupado: boolean;
   onRetentar: (id: string, reenviar?: boolean) => void;
   onAplicarAtual?: (id: string) => void;
+  onCancelar?: (id: string) => void;
   onCarregarEventos?: (id: string, pagina: number) => Promise<EventosHistorico>;
   onCarregarTentativas?: (id: string, pagina: number) => Promise<TentativasHistorico>;
   visualizacao?: VisualizacaoExecucaoHistorico;
@@ -95,7 +98,7 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
     ultimaVisualizacao.current = proxima;
     onVisualizacaoChange(proxima);
   }
-  const podeRetomar = podeIntervir && item.tipo !== "TESTE_ROTINA" && !item.substituidaPorId && ["FALHA_FINAL", "BLOQUEADA"].includes(item.status);
+  const podeRetomar = podeIntervir && item.tipo !== "TESTE_ROTINA" && !item.substituidaPorId && !item.cancelamentoSolicitadoEm && ["FALHA_FINAL", "BLOQUEADA"].includes(item.status);
   const totalTentativas = item.totalTentativas ?? item.tentativas.length;
   const fluxo = item.resumoV2 && "fluxo" in item.resumoV2 ? item.resumoV2.fluxo : item.fluxo;
   const porEtapas = fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO";
@@ -107,14 +110,19 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
           <p className="text-xs font-medium text-slate-500">{item.tipo === "TESTE_ROTINA" ? "Teste de rotina" : "Execução de rotina"}</p>
           <h3 className="break-words font-semibold text-slate-900">{item.rotina.nome}</h3>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2"><SituacaoHistorico status={item.status} />
+        <div className="flex shrink-0 flex-wrap items-center gap-2"><SituacaoHistorico status={item.cancelamentoSolicitadoEm && !["CANCELADA", "QUARENTENA", "CONCLUIDA"].includes(item.status) ? "CANCELAMENTO_SOLICITADO" : item.status} />
           {detalhesHref && <Link href={detalhesHref} className={secundario}>Ver detalhes</Link>}
         </div>
       </div>
+      {item.motor === "V2" && podeIntervir && onCancelar && ["PENDENTE", "AGUARDANDO_RETRY", "EM_EXECUCAO", "QUARENTENA"].includes(item.status) && <div className="space-y-2">
+        <button type="button" className={secundario} disabled={ocupado || !!item.cancelamentoSolicitadoEm} onClick={() => onCancelar(item.id)}>{item.cancelamentoSolicitadoEm ? "Cancelamento solicitado" : "Cancelar execução"}</button>
+        <p className="text-xs text-slate-500">Interrompe esta execução pela próxima renovação. Uma ação já enviada pode terminar; efeitos confirmados são preservados.</p>
+      </div>}
+      {item.cancelamentoSolicitadoEm && item.status !== "CANCELADA" && <p role="status" className="text-sm text-amber-800">Cancelamento registrado. A confirmação depende do encerramento das chamadas; quarentena exige conferência na VM.</p>}
       <dl className="grid gap-3 text-sm sm:grid-cols-3">
         <div><dt className="text-xs text-slate-500">Horário previsto · Brasília</dt><dd className="mt-1">{dataHistorico(item.previstoEm)}</dd></div>
         <div><dt className="text-xs text-slate-500">Habilidade</dt><dd className="mt-1">Versão {item.versao.numero}</dd></div>
-        <div><dt className="text-xs text-slate-500">Tentativas</dt><dd className="mt-1">{totalTentativas || "Ainda não iniciada"}</dd></div>
+        <div><dt className="text-xs text-slate-500">{item.motor === "V2" ? "Fases executadas" : "Tentativas"}</dt><dd className="mt-1">{totalTentativas || "Ainda não iniciada"}</dd></div>
       </dl>
       <p className="text-sm text-slate-600">Motor <strong>{item.motor ?? "V1"}</strong>{item.motor === "V2" ? ` · Protocolo ${item.protocolo ?? "não informado"} · ${nomeFluxo}` : " · Execução por prompt"}</p>
       {item.motor === "V2" && <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-4" aria-label="Progresso da execução por etapas">
@@ -123,10 +131,11 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
           {"etapaAtual" in item.resumoV2 && item.resumoV2.etapaAtual && <p className="break-words text-sm">Trabalho atual: {item.resumoV2.etapaAtual}</p>}
           <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
             <div><dt className="text-xs text-slate-500">{fluxo === "HABILIDADE_ETAPAS" ? "Etapas confirmadas" : fluxo === "SHOPEE_IMPULSIONAMENTO" ? "Anúncios impulsionados" : "Anúncios habilitados"}</dt><dd className="mt-1">{item.resumoV2.habilitados} de {item.resumoV2.capacidade}</dd></div>
-            <div><dt className="text-xs text-slate-500">{fluxo === "HABILIDADE_ETAPAS" ? "Etapas planejadas" : fluxo === "SHOPEE_IMPULSIONAMENTO" ? "Candidatos avaliados" : "Candidatos preparados"}</dt><dd className="mt-1">{item.resumoV2.candidatos}</dd></div>
+            <div><dt className="text-xs text-slate-500">{fluxo === "HABILIDADE_ETAPAS" ? "Etapas planejadas" : fluxo === "SHOPEE_IMPULSIONAMENTO" ? "Candidatos coletados" : "Candidatos preparados"}</dt><dd className="mt-1">{item.resumoV2.candidatos}</dd></div>
             <div><dt className="text-xs text-slate-500">Último avanço confirmado</dt><dd className="mt-1">{item.resumoV2.ultimaEvolucaoEm ? dataHistorico(item.resumoV2.ultimaEvolucaoEm) : "Ainda não registrado"}</dd></div>
             <div><dt className="text-xs text-slate-500">Revisão do progresso</dt><dd className="mt-1">{item.revisaoCheckpoint ?? item.resumoV2.revisao}</dd></div>
           </dl>
+          {"vinculos" in item.resumoV2 && <p className="text-sm">Vínculos verificados: {item.resumoV2.vinculos ?? "não informado"} · Descartes: {item.resumoV2.descartes ?? "não informado"} · Já ativos: {item.resumoV2.jaAtivos ?? "não informado"}</p>}
           {item.resumoV2.ofertaId && <p className="break-words text-sm">Oferta Shopee: {item.resumoV2.ofertaId}</p>}
           {item.resumoV2.pendencia && <p className="break-words text-sm text-amber-800">Pendência: {item.resumoV2.pendencia}</p>}
         </> : <p className="text-sm text-slate-600">O progresso ainda não foi registrado. Quantidades permanecem desconhecidas.</p>}
@@ -150,7 +159,7 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
       onAberta={visualizacao && onVisualizacaoChange ? aberta => mudarVisualizacao({ eventosAbertos: aberta }) : undefined}
       onPagina={visualizacao && onVisualizacaoChange ? pagina => mudarVisualizacao({ paginaEventos: pagina }) : undefined} />}
     {totalTentativas > 0 && <TentativasExecucao key={visualizacao ? item.id : `${item.id}:${totalTentativas}:${item.tentativas[0]?.id ?? item.tentativas[0]?.iniciadaEm ?? ""}`}
-      id={item.id} iniciais={item.tentativas} total={totalTentativas} carregar={onCarregarTentativas} atualizacao={atualizacao}
+      id={item.id} porFases={item.motor === "V2"} iniciais={item.tentativas} total={totalTentativas} carregar={onCarregarTentativas} atualizacao={atualizacao}
       aberta={visualizacao?.tentativasAbertas} paginaControlada={visualizacao?.paginaTentativas}
       onAberta={visualizacao && onVisualizacaoChange ? aberta => mudarVisualizacao({ tentativasAbertas: aberta }) : undefined}
       onPagina={visualizacao && onVisualizacaoChange ? pagina => mudarVisualizacao({ paginaTentativas: pagina }) : undefined}
@@ -205,9 +214,9 @@ type ControleDetalhe = {
   onAberta?: (aberta: boolean) => void; onPagina?: (pagina: number) => void;
 };
 
-function TentativasExecucao({ id, iniciais, total, carregar, podeIntervir, ocupado, onRetentar,
+function TentativasExecucao({ id, porFases, iniciais, total, carregar, podeIntervir, ocupado, onRetentar,
   aberta, paginaControlada, atualizacao, onAberta, onPagina }: {
-  id: string; iniciais: TentativaHistorico[]; total: number;
+  id: string; porFases?: boolean; iniciais: TentativaHistorico[]; total: number;
   carregar?: (id: string, pagina: number) => Promise<TentativasHistorico>;
   podeIntervir: boolean; ocupado: boolean; onRetentar: (id: string, reenviar?: boolean) => void;
 } & ControleDetalhe) {
@@ -233,13 +242,14 @@ function TentativasExecucao({ id, iniciais, total, carregar, podeIntervir, ocupa
   }}>
       <summary className="min-h-11 cursor-pointer px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-offset-[-2px]">Ver tentativas, resultados e WhatsApp ({quantidade})</summary>
       <div aria-busy={carregando}>
+      {porFases && <p className="px-5 pt-4 text-xs text-slate-500">No V2, cada registro abaixo representa uma fase. Continuação agendada não significa falha.</p>}
       {carregando && <p role="status" className="px-5 pt-4 text-sm">Carregando tentativas…</p>}
       {erro && <p role="alert" className="px-5 pt-4 text-sm text-red-700">{erro} Os dados anteriores foram mantidos e podem estar desatualizados. Use os controles abaixo para tentar novamente.</p>}
       <ol className="space-y-4 border-t border-slate-200 bg-slate-50 p-4 sm:p-5" aria-label="Tentativas, mais recentes primeiro">
         {tentativas.map((tentativa, indice) => <li key={tentativa.id ?? `${tentativa.iniciadaEm}-${indice}`} className="min-w-0 space-y-4 rounded-lg border border-slate-200 bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-sm font-semibold">Tentativa {quantidade - paginaExibida * 10 - indice}{paginaExibida === 0 && indice === 0 && <span className="ml-2 text-xs font-normal text-slate-500">Mais recente</span>}</h4>
-            <SituacaoHistorico status={tentativa.status} />
+            <h4 className="text-sm font-semibold">{porFases ? "Fase" : "Tentativa"} {quantidade - paginaExibida * 10 - indice}{paginaExibida === 0 && indice === 0 && <span className="ml-2 text-xs font-normal text-slate-500">Mais recente</span>}</h4>
+            <SituacaoHistorico status={porFases && tentativa.status === "AGUARDANDO_RETRY" ? "CONTINUACAO" : tentativa.status} />
           </div>
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-slate-500">Início · Brasília</dt><dd className="mt-1">{dataHistorico(tentativa.iniciadaEm)}</dd></div>

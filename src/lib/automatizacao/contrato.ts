@@ -36,4 +36,4 @@ export const rotinaSchema = z.object({
   .refine((v) => v.motor === "V2" ? v.fluxo !== null : v.fluxo === null,
     { message: "Escolha um fluxo para o V2; o V1 preserva a execução por prompt sem fluxo de etapas.", path: ["fluxo"] });
 
-export const statusExecucao = ["PENDENTE", "EM_EXECUCAO", "AGUARDANDO_RETRY", "CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "QUARENTENA", "SUBSTITUIDA"] as const;
+export const statusExecucao = ["PENDENTE", "EM_EXECUCAO", "AGUARDANDO_RETRY", "CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "QUARENTENA", "SUBSTITUIDA", "CANCELADA"] as const;

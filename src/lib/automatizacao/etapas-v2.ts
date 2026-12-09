@@ -1,10 +1,11 @@
+import { fonteAtual } from "./preparacao-impulsionamento";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LIMITES_V2, desfechoV2Schema } from "./protocolo-v2";
 import { tamanhoCheckpointJsonbV2 } from "./tamanho-checkpoint-v2";
 
-export const CAPACIDADE_ETAPAS_V2 = "habilidade.etapas.v1" as const;
-export const CAPACIDADE_IMPULSIONAMENTO_V2 = "impulsionamento-shopee.etapas.v1" as const;
+export const CAPACIDADE_ETAPAS_V2 = "habilidade.etapas.v2" as const;
+export const CAPACIDADE_IMPULSIONAMENTO_V2 = "impulsionamento-shopee.etapas.v2" as const;
 export const fluxoEtapasV2Schema = z.enum(["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO"]);
 export type FluxoEtapasV2 = z.infer<typeof fluxoEtapasV2Schema>;
 export const faseEtapasV2Schema = z.enum(["PREPARAR", "EXECUTAR", "VERIFICAR"]);
@@ -41,6 +42,7 @@ export const candidatoImpulsionamentoV2Schema = z.object({
 });
 export type CandidatoImpulsionamentoV2 = z.infer<typeof candidatoImpulsionamentoV2Schema>;
 const fonteSchema = z.object({
+  calendario: z.object({ origem: z.literal("CALENDARIO_DIVULGACAO"), mes: z.number().int().min(1).max(12), ano: z.number().int().min(2000).max(2200), atualizadoEm: instante }).strict().nullable().default(null),
   pagina: z.number().int().min(1).max(LIMITES_V2.paginas), paginasLidas: z.array(z.number().int().min(1).max(LIMITES_V2.paginas)).max(LIMITES_V2.paginas),
   coberturaCompleta: z.boolean(), esgotada: z.boolean(),
 }).strict();
@@ -145,6 +147,7 @@ export function validarIntencaoEtapasV2(cp: CheckpointEtapasV2, recurso: Recurso
   if (!recente(cp.ultimaVerificacaoEm, agora)) throw new Error("A preparação da escrita precisa de leitura remota atual.");
   if (cp.fluxo === "SHOPEE_IMPULSIONAMENTO") {
     const b = cp.impulsionamento;
+    if (!fonteAtual(cp, agora)) throw new Error("Atualize o calendário do mês atual antes de impulsionar.");
     if (b.vagasEsgotadas || b.candidatos.filter(c => c.estado === "CONFIRMADO").length >= b.limite) throw new Error("Não há autorização para outro impulsionamento.");
     const prioridade = [...b.candidatos].filter(c => c.estado === "PENDENTE").sort((a, b) => b.saldoERP - a.saldoERP || a.ordemERP - b.ordemERP)[0];
     if (!prioridade?.anuncioId || prioridade.anuncioId !== recurso.chaveAlvo) throw new Error("A etapa não respeita a prioridade individual do estoque ERP.");
@@ -176,11 +179,16 @@ export function validarTransicaoEtapasV2(anterior: CheckpointEtapasV2, proximo: 
   if (anterior.ultimaVerificacaoEm && proximo.ultimaVerificacaoEm && new Date(proximo.ultimaVerificacaoEm) < new Date(anterior.ultimaVerificacaoEm)) throw new Error("A última verificação remota não pode regredir.");
   if (anterior.fluxo === "SHOPEE_IMPULSIONAMENTO" && proximo.fluxo === "SHOPEE_IMPULSIONAMENTO") {
     const a = anterior.impulsionamento, p = proximo.impulsionamento;
-    if (anterior.objetivo !== null && a.limite !== p.limite || a.fonte.paginasLidas.some(v => !p.fonte.paginasLidas.includes(v)) || p.fonte.pagina < a.fonte.pagina || a.fonte.coberturaCompleta && !p.fonte.coberturaCompleta || a.fonte.esgotada && !p.fonte.esgotada) throw new Error("Limite ou cobertura de candidatos regrediu.");
+    const mudouPeriodo = JSON.stringify(a.fonte.calendario && [a.fonte.calendario.ano, a.fonte.calendario.mes]) !== JSON.stringify(p.fonte.calendario && [p.fonte.calendario.ano, p.fonte.calendario.mes]);
+    if (p.fonte.calendario && JSON.stringify(p.fonte.calendario) !== JSON.stringify(a.fonte.calendario) &&
+      (faseAtualEtapasV2(anterior) !== "PREPARAR" || !fonteAtual(proximo, agora))) throw new Error("Fonte exige leitura atual do calendário em PREPARAR.");
+    if (a.fonte.calendario && !p.fonte.calendario) throw new Error("A origem do calendário não pode ser removida.");
+    if (anterior.objetivo !== null && a.limite !== p.limite || !mudouPeriodo && (a.fonte.paginasLidas.some(v => !p.fonte.paginasLidas.includes(v)) || p.fonte.pagina < a.fonte.pagina || a.fonte.coberturaCompleta && !p.fonte.coberturaCompleta || a.fonte.esgotada && !p.fonte.esgotada)) throw new Error("Limite ou cobertura de candidatos regrediu.");
     for (const c of a.candidatos) {
       const atual = p.candidatos.find(x => x.sku === c.sku);
       if (!atual || c.estampa !== atual.estampa || c.ordemERP !== atual.ordemERP || c.anuncioId !== null && c.anuncioId !== atual.anuncioId || c.estado === "CONFIRMADO" && (atual.estado !== "CONFIRMADO" || c.saldoERP !== atual.saldoERP)) throw new Error("Candidato ancorado ou confirmação histórica alterados.");
       if (c.saldoERP !== atual.saldoERP && (faseAtualEtapasV2(anterior) !== "PREPARAR" || !recente(proximo.ultimaVerificacaoEm, agora))) throw new Error("Saldo ERP alterado exige preparação com nova leitura atual.");
+      if (c.estado === "INELEGIVEL" && atual.estado !== "INELEGIVEL") throw new Error("Descarte comprovado não pode voltar a pendente.");
       if (c.estado === "JA_ATIVO" && atual.estado === "CONFIRMADO") throw new Error("Impulsionamento anterior não pode ser atribuído à execução atual.");
       if (c.verificadoEm && atual.verificadoEm && new Date(atual.verificadoEm) < new Date(c.verificadoEm)) throw new Error("A observação do candidato não pode regredir.");
     }
@@ -220,6 +228,9 @@ export function hashProgressoEtapasV2(cp: CheckpointEtapasV2) {
 export function resumoEtapasV2(cp: CheckpointEtapasV2, revisao: number, pendencia: string | null = null) {
   return { fluxo: cp.fluxo, fase: cp.fase, capacidade: cp.fluxo === "SHOPEE_IMPULSIONAMENTO" ? cp.impulsionamento.limite : Math.max(1, cp.plano.length),
     habilitados: cp.fluxo === "SHOPEE_IMPULSIONAMENTO" ? cp.impulsionamento.candidatos.filter(c => c.estado === "CONFIRMADO").length : cp.plano.filter(e => e.estado === "CONFIRMADA").length,
+    vinculos: cp.impulsionamento?.candidatos.filter(c => c.anuncioId !== null).length ?? 0,
+    descartes: cp.impulsionamento?.candidatos.filter(c => c.estado === "INELEGIVEL").length ?? 0,
+    jaAtivos: cp.impulsionamento?.candidatos.filter(c => c.estado === "JA_ATIVO").length ?? 0,
     candidatos: cp.fluxo === "SHOPEE_IMPULSIONAMENTO" ? cp.impulsionamento.candidatos.length : cp.plano.length,
     ultimaEvolucaoEm: cp.ultimaVerificacaoEm, ofertaId: null, pendencia, revisao };
 }

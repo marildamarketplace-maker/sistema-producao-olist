@@ -11,7 +11,8 @@ export function useAuth() { return auth; }
 const controle = { chamadas: [] as { caminho: string; metodo: string; dados: Record<string, unknown> | null }[], falharEventos: params.has("erroEventos"), falharTentativas: params.has("erroTentativas"), falharTeste: params.has("erroTeste"), falharInicio: params.has("erroInicio") };
 Object.assign(window, { automatizacaoTeste: controle });
 let recurso = { modo: "V1", estado: params.has("ocupado") ? "OCUPADO" : "QUARENTENA", revisao: 3, motivo: "Chamada anterior excedeu o tempo limite.", execucaoId: "execucao-v2" };
-let status = params.has("substituida") ? "SUBSTITUIDA" : params.has("quarentena") ? "QUARENTENA" : "BLOQUEADA";
+let cancelamentoSolicitadoEm: string | null = null;
+let status = params.has("emExecucao") ? "EM_EXECUCAO" : params.has("substituida") ? "SUBSTITUIDA" : params.has("quarentena") ? "QUARENTENA" : "BLOQUEADA";
 const fluxo = params.get("fluxo");
 const rotina = { id: "rotina-v2", revisao: "a".repeat(64), nome: "Ofertas da Shopee com nome longo para conferir a leitura no celular", habilidadeId: "habilidade", ativa: false, arquivada: false, horarios: [{ dia: 1, hora: "08:00" }],
   ...(fluxo ? { motor: "V2", fluxo } : {}),
@@ -55,11 +56,15 @@ window.fetch = async (input, init) => {
   }
   if (caminho === "historico") {
     if (metodo === "POST") {
+      if (endereco.searchParams.get("acao") === "cancelar") {
+        cancelamentoSolicitadoEm = new Date().toISOString();
+        return Response.json({ situacao: "CANCELAMENTO_SOLICITADO" }, { status: 202 });
+      }
       status = endereco.searchParams.get("acao") === "aplicar_atual" ? "SUBSTITUIDA" : "PENDENTE";
       return Response.json({ id: "sucessora", situacao: "CRIADA" });
     }
     return Response.json({ execucoes: [{ id: "execucao-v2", motor: params.has("v1") ? "V1" : "V2", fluxo: "SHOPEE_OFERTA_RELAMPAGO", protocolo: 2,
-      status, tipo: "EXECUTAR_PROMPT", previstoEm: "2026-12-04T12:00:00Z", rotina: { nome: rotina.nome }, versao: { numero: 15 },
+      status, cancelamentoSolicitadoEm, tipo: "EXECUTAR_PROMPT", previstoEm: "2026-12-04T12:00:00Z", rotina: { nome: rotina.nome }, versao: { numero: 15 },
       resumoV2: { fase: "PREENCHER", capacidade: 20, habilitados: 8, candidatos: 20, ultimaEvolucaoEm: "2026-12-04T12:05:00Z", ofertaId: "532821110370476", pendencia: "Conferir o resultado remoto antes de continuar.", revisao: 4 },
       revisaoCheckpoint: 4, origemId: "origem-com-identificador-extenso-para-validar-a-quebra-no-mobile",
       substituidaPorId: status === "SUBSTITUIDA" ? "sucessora" : null, totalTentativas: tentativas.length,

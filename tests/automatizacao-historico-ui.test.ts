@@ -89,7 +89,7 @@ test("histórico de impulsionamento identifica o fluxo sem mostrar anúncios de 
     resumoV2: { fluxo: "SHOPEE_IMPULSIONAMENTO", fase: "VERIFICAR", capacidade: 4, habilitados: 3, candidatos: 8,
       ultimaEvolucaoEm: null, ofertaId: null, pendencia: "Vagas esgotadas", revisao: 2 } };
   const html = renderizar(false, false, impulso);
-  for (const texto of ["Impulsionamento gratuito Shopee", "Anúncios impulsionados", "3 de 4", "Candidatos avaliados", "Vagas esgotadas"]) assert.ok(html.includes(texto), texto);
+  for (const texto of ["Impulsionamento gratuito Shopee", "Anúncios impulsionados", "3 de 4", "Candidatos coletados", "Vagas esgotadas"]) assert.ok(html.includes(texto), texto);
   assert.doesNotMatch(html, /Anúncios habilitados|Oferta Shopee:/);
 });
 

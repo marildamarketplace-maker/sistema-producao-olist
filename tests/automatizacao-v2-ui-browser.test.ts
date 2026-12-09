@@ -282,3 +282,27 @@ test("histórico V1 consulta tentativas anteriores em páginas limitadas e recup
   assert.equal(await avaliar('window.automatizacaoTeste.chamadas.filter(c=>c.caminho.startsWith("tentativas")).map(c=>new URL(c.caminho,"http://teste").searchParams.get("pagina")).join(",")'), "1,1,2,1");
   assert.deepEqual(cdp.erros, []);
 });
+
+
+test("cancelamento V2 por teclado funciona em desktop/mobile e mantém pedido sem afirmar encerramento", { skip: !chrome, timeout: 60_000 }, async t => {
+  const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/automatizacao-v2-browser.tsx", [dependencias]);
+  const avaliar = <T,>(codigo: string) => cdp.avaliar<T>(codigo);
+  const botaoCancelar = '[...document.querySelectorAll("button")].find(b=>b.textContent==="Cancelar execução")';
+  for (const width of [375, 1366]) {
+    await cdp.pedir("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    await cdp.pedir("Page.navigate", { url: `${url}?tela=historico&emExecucao` });
+    await ate(() => avaliar<boolean>(`!!(${botaoCancelar})`), "Cancelar não apareceu");
+    await avaliar(`document.documentElement.classList.toggle("dark",${width < 768});${botaoCancelar}.focus()`);
+    assert.equal(await avaliar('document.activeElement.textContent'), "Cancelar execução");
+    await cdp.pedir("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await cdp.pedir("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await ate(() => avaliar<boolean>('document.body.textContent.includes("Cancelamento registrado.")'), "Pedido não foi exibido");
+    assert.equal(await avaliar('[...document.querySelectorAll("button")].some(b=>b.textContent==="Cancelamento solicitado"&&b.disabled)'), true);
+    assert.equal(await avaliar('window.automatizacaoTeste.chamadas.filter(c=>c.metodo==="POST"&&c.caminho.includes("acao=cancelar")).length'), 1);
+    assert.equal(await avaliar('document.body.textContent.includes("Execução cancelada.")'), false);
+    assert.equal(await avaliar('document.documentElement.scrollWidth<=innerWidth'), true);
+  }
+  await cdp.pedir("Page.navigate", { url: `${url}?tela=historico&emExecucao&semPermissao` });
+  await ate(() => avaliar<boolean>('document.body.textContent.includes("Motor")'), "Histórico não carregou");
+  assert.equal(await avaliar(`!!(${botaoCancelar})`), false);
+});

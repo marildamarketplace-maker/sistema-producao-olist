@@ -57,7 +57,13 @@ para ordenar, selecionar ou descartar candidatos, mesmo que seja zero ou diverge
 Antes de EXECUTAR, comprove a ordenação decrescente na interface. Leia as páginas do
 calendário sob demanda, mantendo fonte.pagina e paginasLidas e sem varrer o catálogo.
 Registre mês, URL e instante da atualização na evidência de uma etapa LEITURA do plano,
-sem criar campos fora do schema. Nas retomadas, reconcilie ações confirmadas/incertas
+e preencha fonte.calendario com origem CALENDARIO_DIVULGACAO, mes e ano atuais e
+atualizadoEm ISO da leitura observada. Sem essa fonte atual não há autorização de escrita.
+Prepare até cinco candidatos por chamada; resolva os vínculos antes de carregar outra página.
+Mantenha fonte.pagina na página atual enquanto restarem posições prioritárias a ler;
+registre a posição de cada SKU em ordemERP e na etapa LEITURA. Não marque a página
+como integralmente lida após examinar somente cinco de seus produtos. Ao chegar ao teto do checkpoint, retorne pendência; não invente esgotamento.
+Nas retomadas, reconcilie ações confirmadas/incertas
 antes de continuar; nunca reutilize candidatos de outra execução sem leitura atual.
 Se o mês mudou durante a retomada, volte a PREPARAR e revalide somente os candidatos
 pendentes no calendário do mês atual; preserve confirmações, intenções e o limite do
@@ -127,6 +133,7 @@ significa que nenhum formulário ou seleção não salvo é a única cópia do p
 Antes de confirmar alteração remota, limpar operação incerta ou retornar SUCESSO/
 SEM_TRABALHO, chame browser_snapshot nesta fase e confronte o estado realmente salvo.
 Não inclua credenciais, cookies, dados de clientes, texto de conversas nem base64.
+Não inclua contagem "Tentativas 1/2" no resultado: o executor registra as fases e falhas.
 O contrato antigo concluida/bloqueada é da V1; aqui use desfecho e checkpoint.
 
 HABILIDADE VERSIONADA DA ROTINA:

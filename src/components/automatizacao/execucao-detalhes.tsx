@@ -77,7 +77,7 @@ function ConteudoExecucao({ execucaoId }: { execucaoId: string }) {
     router.replace(`/automatizacao/historico/${encodeURIComponent(execucaoId)}?${query}`, { scroll: false });
   }
 
-  async function retentar(id: string, acao: "retomar" | "aplicar_atual" | "reenviar") {
+  async function retentar(id: string, acao: "retomar" | "aplicar_atual" | "reenviar" | "cancelar") {
     if (mutacao.current || emConsulta.current) return;
     mutacao.current = true;
     const cicloInicial = ciclo.current;
@@ -85,7 +85,7 @@ function ConteudoExecucao({ execucaoId }: { execucaoId: string }) {
     try {
       const resposta = await api<{ situacao?: string }>(`historico?id=${encodeURIComponent(id)}&acao=${acao}`, "POST");
       if (!montado.current || cicloInicial !== ciclo.current) return;
-      setSucesso(acao === "reenviar" ? "Notificação reenfileirada."
+      setSucesso(acao === "cancelar" ? resposta.situacao === "CANCELADA" ? "Execução cancelada." : "Cancelamento solicitado. Aguarde o encerramento das chamadas." : acao === "reenviar" ? "Notificação reenfileirada."
         : acao === "aplicar_atual" ? resposta.situacao === "EXISTENTE"
           ? "A continuação com a versão atual já existe. Acompanhe a execução vinculada."
           : "Continuação com a versão atual enfileirada. O motor original foi preservado."
@@ -112,6 +112,7 @@ function ConteudoExecucao({ execucaoId }: { execucaoId: string }) {
       <HistoricoExecucao item={execucao} podeIntervir={!!usuario?.podeIntervirAutomatizacao} ocupado={carregando || salvando}
         visualizacao={visualizacao} onVisualizacaoChange={mudarVisualizacao} atualizacao={atualizacao}
         onRetentar={(id, reenviar) => void retentar(id, reenviar ? "reenviar" : "retomar")}
+        onCancelar={id => void retentar(id, "cancelar")}
         onAplicarAtual={id => void retentar(id, "aplicar_atual")}
         onCarregarEventos={carregarEventos} onCarregarTentativas={carregarTentativas} />
     </section>}

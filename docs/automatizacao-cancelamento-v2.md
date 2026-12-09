@@ -1,0 +1,80 @@
+# Cancelamento V2 e preparação do impulsionamento Shopee
+
+Cancelar execução é uma ação por trabalho, protegida por `podeIntervirAutomatizacao`
+e escopo de aplicativo no servidor. Pausar rotina continua impedindo apenas novos
+agendamentos. O cancelamento é durável e idempotente; a trava do aplicativo
+serializa o pedido com reserva, intenção e finalização.
+
+## Estados e consumidor
+
+- Sem reserva, chamada ou intenção pendente, um trabalho na fila termina CANCELADA.
+- Durante execução, `cancelamentoSolicitadoEm` registra o pedido. O servidor recusa
+  novas intenções e reservas, mas aceita eventos e o relatório de encerramento.
+- A renovação existente, a cada 15 segundos, retorna `cancelar=true`. O worker
+  interrompe o agente. Uma ação já enviada ao MCP persistente pode terminar.
+- Só há CANCELADA com prova de encerramento. Sem prova, mantém QUARENTENA e
+  intenção/checkpoint. A confirmação do operador no controle do browser pode
+  encerrar o cancelamento, sem reenfileirar o trabalho.
+- Finalização anterior ao pedido permanece terminal. Pedido anterior à finalização
+  preserva os efeitos observados e impede continuação. Retomadas de execuções
+  com cancelamento solicitado são recusadas; uma nova ocorrência exige conferir
+  o estado remoto.
+
+As capacidades do consumidor passam a `ofertas-shopee.etapas.v2`,
+`habilidade.etapas.v2` e `impulsionamento-shopee.etapas.v2` (o protocolo permanece 2).
+Consumidores antigos falham na negociação e não reservam trabalho após publicar
+esta API. Publicar aplicação e worker compatíveis com as rotinas pausadas.
+
+## Preparação Shopee
+
+Usar somente o calendário de divulgação do mês atual em America/Sao_Paulo,
+`etapa=divulgar&ordem=estoque_desc`, recarregando a fonte em cada execução.
+`fonte.calendario` registra origem, mês, ano e instante da leitura. Uma intenção de
+impulsionamento exige fonte atual e verificação recente. Checkpoint antigo sem
+origem recebe falha explícita antes de novas ações, preservando o histórico.
+
+Os campos de orçamento pertencem ao servidor: `preparacaoInicioEm` e
+`preparacaoFases`. Cinco minutos corridos, incluindo esperas, ou três fases sem
+resolver candidato encerram com FALHA_FINAL e exigem retomada manual. O timeout
+da próxima fase é limitado ao tempo restante. Página nova, candidato coletado e
+repetição de descarte não reiniciam o orçamento; vínculo novo ou inelegibilidade
+individual inédita comprovada representam resolução. O teto global permanece.
+
+Preparar até cinco candidatos por chamada e resolver os vínculos antes de outra
+página. Manter posição/cursor e não declarar cobertura integral de uma página
+parcialmente lida. O checkpoint tem teto de 100 candidatos; chegar ao teto sem
+conclusão exige pendência, nunca declaração de fonte esgotada. O máximo comercial
+continua quatro anúncios distintos conforme vagas, com cronômetro observado.
+
+`impulsionamentoLiberadoEm` na rotina preserva o intervalo conservador entre lotes
+sem depender do histórico. Novas confirmações prorrogam-no em quatro horas;
+continuações do mesmo lote preservam confirmações e o limite original.
+
+## Limpeza inicial de histórico
+
+`limparHistoricoRotinas` é uma operação explícita de manutenção, sem endpoint público.
+Exige confirmação de chamadas encerradas, rotinas pausadas, ausência de reserva,
+execução ativa, intenção e tentativa aberta. A revisão SHA-256 do conjunto de IDs
+precisa coincidir com a prévia; uma repetição após novos trabalhos falha em vez de
+ampliar silenciosamente a exclusão. Limite de 100 mil execuções por transação.
+
+A transação mantém cursor pelo menos no corte informado, preserva cooldown
+existente e, na falta de certeza sobre efeitos históricos do impulsionamento,
+aguarda conservadoramente quatro horas desde a manutenção. Exclui vínculos de
+avisos, eventos, tentativas, linhagem, execuções e disparos do aplicativo; preserva
+as notificações, habilidades, versões e rotinas. Não libera o browser da quarentena.
+A limpeza não desfaz ações já realizadas nos marketplaces.
+
+## Validação e egress
+
+Testes unitários, integração em PostgreSQL em memória e Chrome local cobrem os
+contratos, persistência, limites, provas de encerramento e controles de interface.
+Não usar marketplaces nem integrações pagas para validar. O navegador usa fixtures;
+emulação de viewport não equivale a dispositivo físico. Consultar o relatório da
+entrega para os totais e o estado real de publicação/limpeza.
+
+Sem polling adicional: reutiliza a renovação e a atualização manual do histórico.
+A listagem recebe apenas a data do pedido e contadores pequenos; o checkpoint não
+é enviado ao browser. A manutenção projeta somente IDs para calcular a revisão,
+com limite explícito, sem transferir resultados completos. Não há medição de
+bytes ou economia monetária em produção.

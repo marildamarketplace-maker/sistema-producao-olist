@@ -79,13 +79,13 @@ function HistoricoConteudo({ rotinaId, habilidadeId, mudarEscopo }: {
     return () => { ativa = false; };
   }, [api]);
 
-  async function retentar(id: string, acao: "retomar" | "aplicar_atual" | "reenviar" = "retomar") {
+  async function retentar(id: string, acao: "retomar" | "aplicar_atual" | "reenviar" | "cancelar" = "retomar") {
     setSalvando(true);
     setSucesso("");
     setErro("");
     try {
       const resposta = await api<{ situacao?: string }>(`historico?id=${encodeURIComponent(id)}&acao=${acao}`, "POST");
-      setSucesso(acao === "reenviar" ? "Notificação reenfileirada."
+      setSucesso(acao === "cancelar" ? resposta.situacao === "CANCELADA" ? "Execução cancelada." : "Cancelamento solicitado. Aguarde o encerramento das chamadas." : acao === "reenviar" ? "Notificação reenfileirada."
         : acao === "aplicar_atual" ? resposta.situacao === "EXISTENTE"
           ? "A continuação com a versão atual já existe. Acompanhe a execução vinculada."
           : "Continuação com a versão atual enfileirada. O motor original foi preservado."
@@ -135,6 +135,7 @@ function HistoricoConteudo({ rotinaId, habilidadeId, mudarEscopo }: {
       {historico.execucoes.map((item) => <HistoricoExecucao key={item.id} item={item} podeIntervir={!!usuario?.podeIntervirAutomatizacao} ocupado={salvando || carregando}
         detalhesHref={enderecoDetalhesExecucao(item.id)}
         onRetentar={(id, reenviar) => void retentar(id, reenviar ? "reenviar" : "retomar")}
+        onCancelar={id => void retentar(id, "cancelar")}
         onAplicarAtual={(id) => void retentar(id, "aplicar_atual")}
         onCarregarEventos={(id, paginaEventos) => api<EventosHistorico>(`eventos?id=${encodeURIComponent(id)}&pagina=${paginaEventos}`)}
         onCarregarTentativas={(id, paginaTentativas) => api<TentativasHistorico>(`tentativas?id=${encodeURIComponent(id)}&pagina=${paginaTentativas}`)} />)}

@@ -19,7 +19,7 @@ function checkpoint(fluxo: FluxoEtapasV2 = "HABILIDADE_ETAPAS", mutante = true):
     plano: [{ id: "etapa-1", alvo: fluxo === "SHOPEE_IMPULSIONAMENTO" ? "12345" : "alvo-remoto-1", descricao: "Executar uma ação autorizada",
       tipo: mutante ? "MUTACAO" : "LEITURA", obrigatoria: true, estado: "PENDENTE", motivo: null, evidencia: null, confirmadoEm: null }],
     impulsionamento: fluxo === "SHOPEE_IMPULSIONAMENTO" ? {
-      limite: 4, fonte: { pagina: 1, paginasLidas: [1], coberturaCompleta: false, esgotada: false }, vagasEsgotadas: false, vagasVerificadasEm: null,
+      limite: 4, fonte: { calendario: { origem: "CALENDARIO_DIVULGACAO", mes: 5, ano: 2030, atualizadoEm: data }, pagina: 1, paginasLidas: [1], coberturaCompleta: false, esgotada: false }, vagasEsgotadas: false, vagasVerificadasEm: null,
       candidatos: [{ sku: "6629-F", estampa: "6629", saldoERP: 20, ordemERP: 0, anuncioId: "12345", estado: "PENDENTE", motivo: null, cronometroSegundos: null, verificadoEm: null }],
     } : null,
   });

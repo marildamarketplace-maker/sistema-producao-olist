@@ -68,7 +68,7 @@ export async function iniciarConfiguracaoAtual(
     const ativa = await tx.execucaoAutomatizacao.findFirst({ where: {
       aplicativoId, id: { not: origem.id },
       OR: [{ status: { in: ["EM_EXECUCAO", "QUARENTENA"] } },
-        { rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA"] } }],
+        { rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"] } }],
     }, select: { id: true } });
     if (ativa) throw new ConflitoAutomatizacao("Há outra execução aberta ou uma chamada não encerrada. Confira o Histórico antes de iniciar.");
     const tentativaAberta = await tx.tentativaAutomatizacao.findFirst({ where: {

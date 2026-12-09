@@ -1306,6 +1306,7 @@ model VersaoHabilidadeAutomatizacao {
 }
 
 model RotinaAutomatizacao {
+  impulsionamentoLiberadoEm DateTime? @db.Timestamptz(6)
   id           String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   aplicativoId String                  @db.Uuid
   habilidadeId String                  @db.Uuid
@@ -1362,6 +1363,9 @@ model ExecucaoAutomatizacao {
   fasesV2      Int                           @default(0)
   iniciadaV2   DateTime?                     @db.Timestamptz(6)
   hashInicioV2 String?
+  cancelamentoSolicitadoEm DateTime? @db.Timestamptz(6)
+  preparacaoInicioEm DateTime? @db.Timestamptz(6)
+  preparacaoFases Int @default(0)
   geracao      Int                           @default(0)
   origemId     String?                       @unique @db.Uuid
   substituidaPorId String?                    @db.Uuid
@@ -1377,8 +1381,8 @@ model ExecucaoAutomatizacao {
 
   @@unique([aplicativoId, rotinaId, previstoEm, geracao], map: "automatizacao_execucao_ocorrencia_geracao_key")
   @@unique([aplicativoId, id], map: "automatizacao_execucao_app_id")
-  @@unique([aplicativoId, rotinaId], map: "automatizacao_rotina_bloqueada", where: raw("(tipo <> 'TESTE_ROTINA'::text AND status NOT IN ('CONCLUIDA'::text, 'FALHA_FINAL'::text, 'BLOQUEADA'::text, 'SUBSTITUIDA'::text))"))
-  @@unique([aplicativoId, rotinaId], map: "automatizacao_teste_em_aberto", where: raw("((tipo = 'TESTE_ROTINA'::text) AND (status <> ALL (ARRAY['CONCLUIDA'::text, 'FALHA_FINAL'::text])))"))
+  @@unique([aplicativoId, rotinaId], map: "automatizacao_rotina_bloqueada", where: raw("(tipo <> 'TESTE_ROTINA'::text AND status NOT IN ('CONCLUIDA'::text, 'FALHA_FINAL'::text, 'BLOQUEADA'::text, 'SUBSTITUIDA'::text, 'CANCELADA'::text))"))
+  @@unique([aplicativoId, rotinaId], map: "automatizacao_teste_em_aberto", where: raw("((tipo = 'TESTE_ROTINA'::text) AND (status <> ALL (ARRAY['CONCLUIDA'::text, 'FALHA_FINAL'::text, 'CANCELADA'::text])))"))
   @@index([aplicativoId, previstoEm])
   @@index([aplicativoId, tipo, status, disponivelEm])
   @@map("automatizacao_execucao")

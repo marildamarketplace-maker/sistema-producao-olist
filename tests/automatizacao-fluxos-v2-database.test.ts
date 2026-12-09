@@ -64,6 +64,7 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
   const antesMigration = await memory.query('SELECT id,motor,fluxo,"versaoId",status,"checkpointV2" FROM automatizacao_execucao WHERE "aplicativoId" = $1 ORDER BY id', [appLegado]);
   await memory.exec(await readFile(`prisma/migrations/${migrationFluxos}/migration.sql`, "utf8"));
   assert.deepEqual(await memory.query('SELECT id,motor,fluxo,"versaoId",status,"checkpointV2" FROM automatizacao_execucao WHERE "aplicativoId" = $1 ORDER BY id', [appLegado]), antesMigration);
+  await memory.exec(await readFile("prisma/migrations/20261209160000_cancelamento_preparacao_v2/migration.sql", "utf8"));
   const server = new PGLiteSocketServer({ db: memory, path: join(dir, ".s.PGSQL.5432") });
   await Promise.race([server.start(), new Promise<never>((_, reject) => server.addEventListener("error", () => reject(new Error("Socket local indisponível."))))]);
   const db = new PrismaClient({ adapter: new PrismaPg({ host: dir, port: 5432, user: "postgres", database: "postgres", max: 1, options: "-c timezone=UTC" }) });
@@ -108,6 +109,97 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     };
     return { aplicativoId, escopo, habilidade, versao, criar, reservar, enviar, finalizar, observar };
   }
+
+  const { cancelarExecucao } = await import("../src/lib/automatizacao/cancelamento");
+  await t.test("cancelar pendente é idempotente, isolado por aplicativo e libera a unicidade da rotina", async () => {
+    const c = await cenario(), ex = await c.criar("HABILIDADE_ETAPAS");
+    await assert.rejects(cancelarExecucao(randomUUID(), ex.id, db), /indisponível/);
+    assert.deepEqual(await cancelarExecucao(c.aplicativoId, ex.id, db), { situacao: "CANCELADA" });
+    assert.deepEqual(await cancelarExecucao(c.aplicativoId, ex.id, db), { situacao: "CANCELADA" });
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "CANCELADA" } }), 1);
+    assert.equal((await c.reservar()).trabalho, null);
+    await db.execucaoAutomatizacao.create({ data: { aplicativoId: c.aplicativoId, rotinaId: ex.rotinaId, versaoId: c.versao.id, previstoEm: new Date(), motor: "V2", fluxo: "HABILIDADE_ETAPAS" } });
+  });
+  await t.test("cancelamento em voo aparece na renovação e resultado sem prova mantém quarentena", async () => {
+    const c = await cenario(); await c.criar("HABILIDADE_ETAPAS");
+    const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+    assert.equal((await cancelarExecucao(c.aplicativoId, w.execucaoId, db)).situacao, "CANCELAMENTO_SOLICITADO");
+    const ack = await operarFilaV2(c.escopo, { protocolo: 2, acao: "renovar", reserva: w.reserva }, db);
+    assert.equal(ack && "cancelar" in ack && ack.cancelar, true);
+    const encerrada = await c.enviar({ protocolo: 2, acao: "finalizar", reserva: w.reserva, revisaoEsperada: w.revisao, checkpoint: null, desfecho: "INCERTA", encerramentoComprovado: false, idOperacao: null, resultado: "Chamada interrompida", resumoWhatsapp: "Conferência pendente" });
+    assert.equal(encerrada.status, "QUARENTENA");
+    const recurso = await db.recursoBrowserAutomatizacao.findUniqueOrThrow({ where: { aplicativoId: c.aplicativoId } });
+    assert.equal(recurso.estado, "QUARENTENA");
+    await trocarModoBrowser(c.aplicativoId, { modo: "V2", revisao: recurso.revisao, confirmarSemChamadaAtiva: true }, db);
+    assert.equal((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: w.execucaoId } })).status, "CANCELADA");
+  });
+  await t.test("cancelamento vence a finalização sem apagar checkpoint comprovado", async () => {
+    const c = await cenario(); await c.criar("HABILIDADE_ETAPAS");
+    const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+    await c.observar(w);
+    const cp = checkpointEtapasV2Schema.parse({ ...w.checkpoint, objetivo: "Conferir alvo", criteriosConclusao: ["Leitura confirmada"], reconciliacaoObrigatoria: false, ultimaVerificacaoEm: new Date().toISOString() });
+    await cancelarExecucao(c.aplicativoId, w.execucaoId, db);
+    assert.equal((await c.finalizar(w, cp, "CONTINUAR")).status, "CANCELADA");
+    const ex = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: w.execucaoId } });
+    assert.equal((ex.checkpointV2 as { objetivo: string }).objetivo, cp.objetivo);
+    assert.equal((await c.finalizar(w, cp, "CONTINUAR")).status, "CANCELADA");
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "FASE_ENCERRADA" } }), 1);
+  });
+  await t.test("três fases com páginas novas atingem limite Shopee e não afetam fluxo genérico", async () => {
+    const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO");
+    for (let i = 1; i <= 3; i++) {
+      const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+      assert.equal(w.fluxo, "SHOPEE_IMPULSIONAMENTO");
+      if (!w.checkpoint.impulsionamento) throw new Error("Fixture");
+      const cp = checkpointEtapasV2Schema.parse({ ...w.checkpoint, objetivo: "Preparar calendário", criteriosConclusao: ["Cronômetro observado"], reconciliacaoObrigatoria: false, ultimaVerificacaoEm: new Date().toISOString(), impulsionamento: { ...w.checkpoint.impulsionamento, fonte: { ...w.checkpoint.impulsionamento.fonte, calendario: { origem: "CALENDARIO_DIVULGACAO", mes: new Date().getUTCMonth()+1, ano: new Date().getUTCFullYear(), atualizadoEm: new Date().toISOString() }, pagina: i+1, paginasLidas: Array.from({ length: i }, (_, n) => n+1) } } });
+      await c.observar(w);
+      assert.equal((await c.finalizar(w, cp, "CONTINUAR")).status, i === 3 ? "FALHA_FINAL" : "AGUARDANDO_RETRY");
+      await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: new Date(0) } });
+    }
+    assert.equal((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } })).preparacaoFases, 3);
+    assert.equal((await c.reservar()).trabalho, null);
+  });
+  await t.test("tempo restante restringe fase e orçamento vencido não despacha novo processo", async () => {
+    const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO");
+    await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { preparacaoInicioEm: new Date(Date.now() - 280_000) } });
+    const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+    assert.ok(w.timeoutMs <= 20_000 && w.timeoutMs >= 10_000);
+    const c2 = await cenario(), ex2 = await c2.criar("SHOPEE_IMPULSIONAMENTO");
+    await db.execucaoAutomatizacao.update({ where: { id: ex2.id }, data: { preparacaoInicioEm: new Date(Date.now() - 300_001) } });
+    assert.equal((await c2.reservar()).trabalho, null);
+    assert.equal((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex2.id } })).status, "FALHA_FINAL");
+  });
+
+  const { limparHistoricoRotinas, revisaoHistorico } = await import("../src/lib/automatizacao/limpeza-historico");
+  await t.test("limpeza preserva outros aplicativos, cursor, cooldown e notificações; revisão impede replay destrutivo", async () => {
+    const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO"), outro = await cenario();
+    const outroEx = await outro.criar("HABILIDADE_ETAPAS");
+    const tentativaId = randomUUID();
+    await db.tentativaAutomatizacao.create({ data: { id: tentativaId, execucaoId: ex.id, worker: c.escopo.id, rodada: 1, status: "CONCLUIDA", encerradaEm: new Date() } });
+    const notification = await db.notification.create({ data: { tipo: "WHATSAPP", to: "destino-ficticio", titulo: "Resultado", mensagem: "Teste isolado", status: "SUCESSO", tentativas: 1 } });
+    await db.avisoAutomatizacao.create({ data: { tentativaId, notificationId: notification.id, destinatario: "destino-ficticio" } });
+    await db.eventoAutomatizacaoV2.create({ data: { aplicativoId: c.aplicativoId, execucaoId: ex.id, tipo: "TESTE", dados: {} } });
+    const corte = new Date();
+    const op = { confirmarChamadasEncerradas: true, corte, revisaoEsperada: revisaoHistorico([ex.id]) };
+    await assert.rejects(limparHistoricoRotinas(c.aplicativoId, { ...op, confirmarChamadasEncerradas: false }, db));
+    const totais = await limparHistoricoRotinas(c.aplicativoId, op, db);
+    assert.equal(totais.execucoes, 1); assert.equal(totais.eventos, 1); assert.equal(totais.tentativas, 1); assert.equal(totais.avisos, 1);
+    assert.equal(await db.execucaoAutomatizacao.count({ where: { aplicativoId: c.aplicativoId } }), 0);
+    assert.equal(await db.execucaoAutomatizacao.count({ where: { id: outroEx.id } }), 1);
+    assert.equal(await db.notification.count({ where: { id: notification.id } }), 1);
+    const rotina = await db.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: ex.rotinaId } });
+    assert.ok(rotina.cursor >= corte); assert.equal(rotina.ativa, false);
+    assert.ok(rotina.impulsionamentoLiberadoEm && rotina.impulsionamentoLiberadoEm > corte);
+    assert.equal(await db.versaoHabilidadeAutomatizacao.count({ where: { id: c.versao.id } }), 1);
+    await c.criar("HABILIDADE_ETAPAS");
+    await assert.rejects(limparHistoricoRotinas(c.aplicativoId, op, db), /histórico mudou/);
+  });
+  await t.test("limpeza rejeita consumidor ativo e preserva todos os dados na falha", async () => {
+    const c = await cenario(), ex = await c.criar("HABILIDADE_ETAPAS");
+    await c.reservar();
+    await assert.rejects(limparHistoricoRotinas(c.aplicativoId, { confirmarChamadasEncerradas: true, corte: new Date(), revisaoEsperada: revisaoHistorico([ex.id]) }, db), /chamada, reserva ou intenção/);
+    assert.equal(await db.execucaoAutomatizacao.count({ where: { id: ex.id } }), 1);
+  });
 
   await t.test("CHECK aceita os três fluxos e V1; rejeita motor/fluxo incompatível e conserva JSONB e exclusividade", async () => {
     const f = await cenario();
@@ -385,7 +477,7 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     const inicial = checkpointInicialEtapasV2("SHOPEE_IMPULSIONAMENTO", new Date());
     const cp = checkpointEtapasV2Schema.parse({ ...inicial, fase: "EXECUTAR", objetivo: "Impulsionar anúncios com estoque físico no ERP",
       criteriosConclusao: ["Cronômetro conferido depois de reabrir o menu"], plano: [etapa("MUTACAO")], reconciliacaoObrigatoria: false, ultimaVerificacaoEm: new Date().toISOString(),
-      impulsionamento: { limite: 4, fonte: { pagina: 1, paginasLidas: [1], coberturaCompleta: true, esgotada: true },
+      impulsionamento: { limite: 4, fonte: { calendario: { origem: "CALENDARIO_DIVULGACAO", mes: Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", month: "numeric" }).format(new Date())), ano: 2026, atualizadoEm: new Date().toISOString() }, pagina: 1, paginasLidas: [1], coberturaCompleta: true, esgotada: true },
         candidatos: [{ sku: "6629-F", estampa: "6629", saldoERP: 30, ordemERP: 0, anuncioId: "12345", estado: "PENDENTE", motivo: null, cronometroSegundos: null, verificadoEm: null }], vagasEsgotadas: false, vagasVerificadasEm: null },
     });
     const ex = await f.criar("SHOPEE_IMPULSIONAMENTO", { cp });

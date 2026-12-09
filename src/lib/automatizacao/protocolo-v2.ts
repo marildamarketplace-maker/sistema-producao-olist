@@ -3,7 +3,7 @@ import { tamanhoCheckpointJsonbV2 } from "./tamanho-checkpoint-v2";
 
 export const PROTOCOLO_AUTOMATIZACAO_V2 = 2 as const;
 export const TIPO_OFERTAS_SHOPEE_V2 = "OFERTAS_SHOPEE_V2";
-export const CAPACIDADE_WORKER_V2 = "ofertas-shopee.etapas.v1" as const;
+export const CAPACIDADE_WORKER_V2 = "ofertas-shopee.etapas.v2" as const;
 export const LIMITES_V2 = {
   anuncios: 20, lote: 5, variantes: 50, paginas: 200, checkpointBytes: 256_000,
   timeoutFaseMs: 180_000, timeoutMaximoFaseMs: 300_000,

@@ -218,6 +218,7 @@ function Rotinas() {
       {usuario?.podeGerenciarRotinas && !item.arquivada && <div className="flex flex-wrap gap-2">
         <button className={secundario} disabled={salvando} onClick={() => editarRotina(item)}>Editar</button>
         <button className={secundario} disabled={salvando} onClick={() => void alterar("PATCH", item, !item.ativa)}>{item.ativa ? "Pausar" : "Ativar"}</button>
+        <p className="text-xs text-slate-500">Pausar impede novos agendamentos. Para interromper um trabalho existente, use Cancelar execução no Histórico.</p>
         <button className={secundario} disabled={salvando} onClick={() => { if (window.confirm(`Arquivar ${item.nome}?`)) void alterar("DELETE", item); }}>Arquivar</button>
       </div>}
     </article>; })}

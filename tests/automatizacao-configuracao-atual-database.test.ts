@@ -28,6 +28,7 @@ test("substituição explícita usa configuração atual sem converter o progres
   for (const migration of ["20261110120000_automatizacao", "20261110130000_teste_rotina", "20261112204519_falha_automatizacao_por_ocorrencia", "20261114140000_bloqueio_automatizacao_por_ocorrencia", "20261204120000_automatizacao_v2", "20261209115441_automatizacao_v2_fluxos"]) {
     await memory.exec(await readFile(`prisma/migrations/${migration}/migration.sql`, "utf8"));
   }
+  await memory.exec(await readFile("prisma/migrations/20261209160000_cancelamento_preparacao_v2/migration.sql", "utf8"));
   const server = new PGLiteSocketServer({ db: memory, path: join(dir, ".s.PGSQL.5432") });
   await Promise.race([server.start(), new Promise<never>((_, reject) => server.addEventListener("error", () => reject(new Error("Socket local indisponível."))))]);
   const db = new PrismaClient({ adapter: new PrismaPg({ host: dir, port: 5432, user: "postgres", database: "postgres", max: 1, options: "-c timezone=UTC" }) });

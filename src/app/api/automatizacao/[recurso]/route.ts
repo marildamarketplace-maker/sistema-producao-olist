@@ -1,3 +1,4 @@
+import { cancelarExecucao } from "@/lib/automatizacao/cancelamento";
 import { conflitoHorarios } from "@/lib/automatizacao/conflito-horarios";
 import { horariosSchema } from "@/lib/automatizacao/contrato";
 import { revisaoRotina } from "@/lib/automatizacao/revisao-rotina";
@@ -17,7 +18,7 @@ import type { Prisma } from "@prisma/client";
 type Contexto = { params: Promise<{ recurso: string }> };
 const camposExecucaoHistorico = {
   id: true, status: true, tipo: true, previstoEm: true, motor: true, fluxo: true,
-  resumoV2: true, revisaoCheckpoint: true, origemId: true, substituidaPorId: true,
+  resumoV2: true, revisaoCheckpoint: true, origemId: true, substituidaPorId: true, cancelamentoSolicitadoEm: true,
   _count: { select: { tentativas: true } },
   rotina: { select: { nome: true } },
   versao: { select: { numero: true } },
@@ -240,11 +241,11 @@ async function alterar(request: Request, contexto: Contexto) {
         `;
         if (!rotina) throw new ErroHttp(404, "Rotina indisponível.");
         const ativa = await tx.execucaoAutomatizacao.findFirst({
-          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA"] } },
+          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"] } },
           select: { id: true, status: true, motor: true, fluxo: true },
         });
         const existente = ativa ?? await tx.execucaoAutomatizacao.findFirst({
-          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "SUBSTITUIDA"] } },
+          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "SUBSTITUIDA", "CANCELADA"] } },
           orderBy: { previstoEm: "desc" },
           select: { id: true, status: true, motor: true, fluxo: true },
         });
@@ -361,6 +362,10 @@ async function alterar(request: Request, contexto: Contexto) {
         return Response.json({ ok: true });
       }
       const acao = new URL(request.url).searchParams.get("acao");
+      if (acao === "cancelar" && request.method === "POST") {
+        const resposta = await cancelarExecucao(aplicativoId, id!);
+        return Response.json(resposta, { status: resposta.situacao === "CANCELAMENTO_SOLICITADO" ? 202 : 200 });
+      }
       if (acao && !["retomar", "retentar", "aplicar_atual"].includes(acao)) throw new ErroHttp(400, "Ação inválida.");
       return Response.json(await retomarExecucao(aplicativoId, id!, acao === "aplicar_atual"));
     } else {

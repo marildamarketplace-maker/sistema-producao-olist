@@ -66,7 +66,7 @@ export async function trocarModoBrowser(aplicativoId: string, entrada: {
     }
     const interrompidas = await tx.execucaoAutomatizacao.findMany({
       where: { aplicativoId, motor: "V2", status: { in: ["EM_EXECUCAO", "QUARENTENA"] } },
-      take: 100, select: { id: true, fluxo: true, checkpointV2: true, intencaoV2: true, revisaoCheckpoint: true },
+      take: 100, select: { id: true, fluxo: true, checkpointV2: true, intencaoV2: true, revisaoCheckpoint: true, cancelamentoSolicitadoEm: true },
     });
     for (const execucao of interrompidas) {
       let checkpoint: ReturnType<typeof checkpointDoFluxoV2> | null;
@@ -93,6 +93,10 @@ export async function trocarModoBrowser(aplicativoId: string, entrada: {
       await tx.tentativaAutomatizacao.updateMany({ where: { execucaoId: execucao.id, encerradaEm: null },
         data: { status: "ENCERRAMENTO_CONFIRMADO", encerradaEm: agora, resultado: "Operador confirmou ausência de chamadas ativas; efeito remoto requer reconciliação." } });
     }
+    if (interrompidas.some(e => e.cancelamentoSolicitadoEm)) await tx.execucaoAutomatizacao.updateMany({
+      where: { aplicativoId, status: { in: ["EM_EXECUCAO", "QUARENTENA"] }, cancelamentoSolicitadoEm: { not: null } },
+      data: { status: "CANCELADA", reserva: null, reservaAte: null, worker: null },
+    });
     // Uma reserva vencida só é liberada pela confirmação humana acima. Checkpoints
     // permanecem estacionados; nenhuma execução é convertida ou reenfileirada.
     await tx.execucaoAutomatizacao.updateMany({

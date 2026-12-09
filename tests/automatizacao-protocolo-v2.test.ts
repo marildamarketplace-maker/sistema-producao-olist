@@ -7,7 +7,7 @@ import { tamanhoCheckpointJsonbV2 } from "../src/lib/automatizacao/tamanho-check
 
 test("V2 exige protocolo, capacidade e auditoria explícitos; não interpreta wire V1", () => {
   assert.equal(operacaoWorkerV2Schema.safeParse({ acao: "reservar" }).success, false);
-  assert.equal(operacaoWorkerV2Schema.safeParse({ acao: "reservar", protocolo: 2, capacidades: ["ofertas-shopee.etapas.v1"], workerBuild: "abc123", cli: "1.0.0" }).success, true);
+  assert.equal(operacaoWorkerV2Schema.safeParse({ acao: "reservar", protocolo: 2, capacidades: ["ofertas-shopee.etapas.v2"], workerBuild: "abc123", cli: "1.0.0" }).success, true);
   assert.equal(checkpointV2Schema.safeParse({ ...checkpointTesteV2(), elementoDOM: "e12" }).success, false);
 });
 

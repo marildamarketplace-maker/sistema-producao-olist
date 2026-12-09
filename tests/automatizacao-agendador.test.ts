@@ -31,7 +31,7 @@ test("agendador libera falhas anteriores e preserva bloqueios e exclusão por ro
     },
     execucaoAutomatizacao: {
       findFirst: async ({ where }: { where: { status: { notIn: string[] } } }) => {
-        assert.deepEqual(where, { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA"] } });
+        assert.deepEqual(where, { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"] } });
         return where.status.notIn.includes(anterior) ? null : { status: anterior };
       },
       create: async ({ data }: { data: unknown }) => criadas.push(data),
@@ -41,10 +41,10 @@ test("agendador libera falhas anteriores e preserva bloqueios e exclusão por ro
   Object.assign(globalThis, { prisma: { $transaction: async (fn: (db: typeof tx) => Promise<unknown>) => fn(tx) } });
   t.after(() => Reflect.deleteProperty(globalThis, "prisma"));
   const { agendarAutomatizacoes } = await import("../src/lib/automatizacao/agendador");
-  for (const status of ["FALHA_FINAL", "CONCLUIDA", "PENDENTE", "AGUARDANDO_RETRY", "EM_EXECUCAO", "BLOQUEADA", "SUBSTITUIDA"]) {
+  for (const status of ["FALHA_FINAL", "CONCLUIDA", "PENDENTE", "AGUARDANDO_RETRY", "EM_EXECUCAO", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"]) {
     anterior = status; lida = false; criadas.length = 0; disparos.length = 0;
     assert.equal(await agendarAutomatizacoes(), 1);
-    const liberada = ["FALHA_FINAL", "CONCLUIDA", "BLOQUEADA", "SUBSTITUIDA"].includes(status);
+    const liberada = ["FALHA_FINAL", "CONCLUIDA", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"].includes(status);
     assert.equal(criadas.length, liberada ? 1 : 0);
     if (liberada) assert.equal((criadas[0] as { versaoId: string }).versaoId, "versao");
     assert.equal(disparos[0].motivo, liberada ? "ENFILEIRADO" : "SOBREPOSICAO");

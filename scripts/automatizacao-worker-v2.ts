@@ -69,7 +69,7 @@ async function main() {
         esperar: ms => esperar(ms, undefined, { signal }).catch(() => {}),
         renovar: async timeout => {
           const r = await api({ protocolo: 2, acao: "renovar", reserva: trabalho.reserva }, timeout);
-          return typeof r === "object" && r !== null && "ok" in r && r.ok === true;
+          return typeof r === "object" && r !== null && "ok" in r && r.ok === true && !("cancelar" in r && r.cancelar === true);
         },
       }).then(valida => { if (!valida) fim.abort(); });
       try {

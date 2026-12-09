@@ -72,7 +72,7 @@ test("detalhes de uma execução validam acesso e consultam somente os dados pag
     assert.deepEqual(consulta.where, { id: execucaoId, aplicativoId });
     const select = consulta.select as Record<string, unknown>;
     assert.deepEqual(Object.keys(select).sort(), ["id", "status", "tipo", "previstoEm", "motor", "fluxo", "resumoV2",
-      "revisaoCheckpoint", "origemId", "substituidaPorId", "_count", "rotina", "versao", "tentativas", "rotinaId"].sort());
+      "revisaoCheckpoint", "cancelamentoSolicitadoEm", "origemId", "substituidaPorId", "_count", "rotina", "versao", "tentativas", "rotinaId"].sort());
     assert.deepEqual(select._count, { select: { tentativas: true } });
     assert.deepEqual(select.rotina, { select: { nome: true } });
     assert.deepEqual(select.versao, { select: { numero: true } });
