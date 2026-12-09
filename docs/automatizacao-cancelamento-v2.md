@@ -78,3 +78,25 @@ A listagem recebe apenas a data do pedido e contadores pequenos; o checkpoint n�
 é enviado ao browser. A manutenção projeta somente IDs para calcular a revisão,
 com limite explícito, sem transferir resultados completos. Não há medição de
 bytes ou economia monetária em produção.
+
+## Aplicação em 9 de dezembro de 2026
+
+A migration foi aplicada no Supabase e registrada com o checksum correspondente
+no histórico Prisma. A limpeza inicial foi executada em transação, conferindo a
+revisão dos 241 IDs e recusando chamadas/reservas/intenção ativas. Foram removidas
+241 execuções, 305 tentativas, 168 eventos e 250 disparos. A consulta posterior
+confirmou histórico vazio, 13 rotinas pausadas e as mesmas 646 notificações.
+O browser permaneceu em QUARENTENA; seu encerramento foi relatado pelo operador,
+sem liberar automaticamente o recurso. O cooldown conservador ficou até
+9 de dezembro às 17h20, America/Sao_Paulo.
+
+A suíte completa de automatização passou com 356 testes e um opcional ignorado;
+o teste adicional de autorização/idempotência da API também passou (357 aprovados
+no conjunto). TypeScript, ESLint dos arquivos alterados e build Next passaram.
+O pnpm ficou sem resposta ao tentar resolver sua versão; as verificações usaram
+as dependências locais. Chrome headless validou cancelamento por teclado,
+prevenção de clique duplicado, permissões, feedback e overflow em 375px e 1366px,
+com temas claro/escuro e dados simulados. Não houve impulsionamento real.
+
+A aplicação publica pelo pipeline da Vercel. A atualização e a versão do consumidor
+na VM precisam ser confirmadas separadamente antes de liberar o navegador.
