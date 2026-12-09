@@ -6,7 +6,7 @@ export const TIPO_OFERTAS_SHOPEE_V2 = "OFERTAS_SHOPEE_V2";
 export const CAPACIDADE_WORKER_V2 = "ofertas-shopee.etapas.v2" as const;
 export const LIMITES_V2 = {
   anuncios: 20, lote: 5, variantes: 50, paginas: 200, checkpointBytes: 256_000,
-  timeoutFaseMs: 180_000, timeoutMaximoFaseMs: 300_000,
+  timeoutFaseMs: 300_000, timeoutMaximoFaseMs: 300_000,
   falhasEtapa: 3, repeticoesSemAvanco: 2, backoffInicialMs: 30_000,
   eventosPorLote: 30, eventosPorFase: 300,
   execucaoMs: 7_200_000, maxFases: 100, validadeVerificacaoMs: 300_000,

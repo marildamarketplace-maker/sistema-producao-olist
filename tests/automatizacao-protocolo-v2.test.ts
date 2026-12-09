@@ -4,6 +4,12 @@ import { anunciosHabilitadosV2, anunciosPendentesV2, checkpointV2Schema, faseExe
 import { agoraV2, checkpointTesteV2, confirmarTesteV2 } from "./helpers/automatizacao-v2";
 import { checkpointComOrcamentoJsonbV2, checkpointGrandeV2 } from "./helpers/checkpoint-v2-grande";
 import { tamanhoCheckpointJsonbV2 } from "../src/lib/automatizacao/tamanho-checkpoint-v2";
+import { LIMITES_V2 } from "../src/lib/automatizacao/protocolo-v2";
+
+test("V2 permite cinco minutos por fase dentro do teto do protocolo", () => {
+  assert.equal(LIMITES_V2.timeoutFaseMs, 300_000);
+  assert.ok(LIMITES_V2.timeoutFaseMs <= LIMITES_V2.timeoutMaximoFaseMs);
+});
 
 test("V2 exige protocolo, capacidade e auditoria explícitos; não interpreta wire V1", () => {
   assert.equal(operacaoWorkerV2Schema.safeParse({ acao: "reservar" }).success, false);

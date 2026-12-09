@@ -169,7 +169,7 @@ O campo adicional tem no máximo 20 observações, sem histórico ilimitado ou m
 não exige migration. Datas atualizadas isoladamente não contam como progresso.
 
 Os limites ficam centralizados em `src/lib/automatizacao/protocolo-v2.ts`.
-O padrão é 180 segundos por fase, até cinco anúncios por lote, três falhas
+O padrão é 300 segundos (cinco minutos) por fase, até cinco anúncios por lote, três falhas
 recuperáveis, duas repetições sem avanço e até 100 fases ou duas horas por rodada.
 Continuação normal volta à fila sem consumir as tentativas de falha. Erros
 recuperáveis usam backoff e reconciliação, com limite de falhas, fases, duração
