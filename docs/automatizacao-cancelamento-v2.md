@@ -33,6 +33,15 @@ Usar somente o calendário de divulgação do mês atual em America/Sao_Paulo,
 impulsionamento exige fonte atual e verificação recente. Checkpoint antigo sem
 origem recebe falha explícita antes de novas ações, preservando o histórico.
 
+Quando a fonte vence entre ações do mesmo lote, PREPARAR atualiza o calendário e
+revalida os candidatos pendentes, reutilizando os IDs já vinculados. Não refaz buscas
+na Shopee nem coleta outros produtos enquanto o lote preparado puder atingir a meta.
+Somente o alvo de uma intenção incerta exige reconciliação imediata; confirmações
+anteriores são preservadas e os cronômetros são conferidos na verificação final.
+EXECUTAR consulta apenas o anúncio autorizado, sem reiniciar a seleção no ERP.
+O prazo de validade da fonte continua em cinco minutos; datas não são renovadas sem
+leitura e divergências de prioridade impedem a próxima ação.
+
 O orçamento permanece acumulado ao alternar PREPARAR e EXECUTAR de leitura;
 uma simples troca de fase não zera contadores nem concede outro timeout completo.
 Uma resolução aceita por checkpoint fica registrada pelo servidor, para não cobrar

@@ -142,6 +142,40 @@ test("desconto/estoque de oferta não são impostos pelo prompt de impulsionamen
   assert.doesNotMatch(prompt, /preço original ×0,85|estoque de campanha min|Use somente o calendário/);
 });
 
+test("fonte vencida é renovada preservando vínculo pendente e impulsionamento confirmado", async () => {
+  const base = confirmar(checkpoint("SHOPEE_IMPULSIONAMENTO"));
+  assert.ok(base.impulsionamento);
+  const instante = new Date(agora.getTime() + 420_000), atual = instante.toISOString();
+  const cp = checkpointEtapasV2Schema.parse({ ...base, fase: "PREPARAR", reconciliacaoObrigatoria: true,
+    plano: [...base.plano, { ...base.plano[0], id: "etapa-2", alvo: "67890", estado: "PENDENTE", evidencia: null, confirmadoEm: null }],
+    impulsionamento: { ...base.impulsionamento, candidatos: [...base.impulsionamento.candidatos,
+      { ...base.impulsionamento.candidatos[0], sku: "6630-F", estampa: "6630", anuncioId: "67890", ordemERP: 1, estado: "PENDENTE", cronometroSegundos: null, verificadoEm: null }] },
+  });
+  assert.ok(cp.impulsionamento?.fonte.calendario);
+  const renovado = checkpointEtapasV2Schema.parse({ ...cp, fase: "EXECUTAR", reconciliacaoObrigatoria: false,
+    ultimaVerificacaoEm: atual,
+    plano: [...cp.plano, { id: "calendario:revalidacao:0", alvo: "calendario-de-maio", tipo: "LEITURA", estado: "CONFIRMADA", obrigatoria: true,
+      descricao: "Revalidar fonte", evidencia: "Tabela atualizada; prioridade preservada", motivo: null, confirmadoEm: atual }],
+    impulsionamento: { ...cp.impulsionamento, fonte: { ...cp.impulsionamento.fonte,
+      calendario: { ...cp.impulsionamento.fonte.calendario, atualizadoEm: atual } } },
+  });
+  const f = fila();
+  await consumirFaseEtapasV2({ trabalho: trabalho(cp), api: f.api, signal: signal(), agora: () => instante,
+    executar: async ({ prompt, onEvento }) => {
+      assert.match(prompt, /RETOMADA COM VÍNCULOS SALVOS/);
+      assert.match(prompt, /Não repita as buscas na Shopee/);
+      assert.match(prompt, /calendario:revalidacao:0/);
+      conferir(onEvento); onEvento({ tipo: "turno_concluido" }); return resposta(renovado);
+    } });
+  const salvo = fim(f.chamadas);
+  assert.equal(salvo.desfecho, "CONTINUAR");
+  const persistido = checkpointEtapasV2Schema.parse(salvo.checkpoint);
+  assert.deepEqual(persistido.impulsionamento?.candidatos, cp.impulsionamento.candidatos);
+  assert.deepEqual(persistido.plano.slice(0, 2), cp.plano);
+  assert.ok(!f.chamadas.some(c => c.acao === "intencao"));
+  assert.doesNotMatch(promptEtapasV2(trabalho(renovado)), /RETOMADA COM VÍNCULOS SALVOS/);
+});
+
 test("confirmação de impulsionamento sem cronômetro ou sem snapshot fica incerta", async () => {
   for (const semCronometro of [false, true]) {
     const cp = checkpoint("SHOPEE_IMPULSIONAMENTO"), f = fila();
