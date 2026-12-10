@@ -1,5 +1,7 @@
 import { restantePreparacao, MOTIVO_LIMITE_PREPARACAO } from "./preparacao-impulsionamento";
-import { impulsionamentoConcluido } from "./etapas-v2";
+import { impulsionamentoConcluido, CAPACIDADE_IMPULSIONAMENTO_V2 } from "./etapas-v2";
+import { alvoImpulsionamento, resultadoImpulsionamentoSchema } from "./resultado-impulsionamento";
+import { persistirResultadoImpulsionamento } from "./persistir-resultado-impulsionamento";
 import { SOLICITACAO_MANUAL_IMEDIATA } from "./solicitacao-manual";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -11,7 +13,7 @@ import { prazoReservaMs } from "./renovacao";
 import { notificarFimV2 } from "./notificacao-v2";
 import { encerrarFaseV2 } from "./encerramento-fase-v2";
 import { persistirFaseEtapasV2 } from "./fila-etapas-v2";
-import { CAPACIDADES_CONSUMIDOR_V2, checkpointDoFluxoV2, fluxosSuportadosV2, trabalhoEtapasV2Schema, type OperacaoConsumidorV2, type RespostaConfiguracaoConsumidorV2 } from "./protocolo-fluxos-v2";
+import { checkpointDoFluxoV2, fluxosSuportadosV2, trabalhoEtapasV2Schema, type OperacaoConsumidorV2, type RespostaConfiguracaoConsumidorV2 } from "./protocolo-fluxos-v2";
 import { checkpointInicialEtapasV2, etapaPendenteV2, faseMutanteEtapasV2, faseAtualEtapasV2, fluxoEtapasV2Schema, hashProgressoEtapasV2, resumoEtapasV2 } from "./etapas-v2";
 import {
   checkpointV2Schema, LIMITES_V2, respostaFaseV2Schema, trabalhoV2Schema,
@@ -85,7 +87,7 @@ export async function operarFilaV2(escopo: Escopo, op: OperacaoConsumidorV2, db:
   if (op.acao === "validar") {
     const { modo, estado } = await lerRecursoBrowser(escopo.aplicativoId, db);
     const resposta = respostaConfiguracaoV2Schema.parse({ ok: true, protocolo: 2, modo, estado });
-    return "capacidades" in op ? { ...resposta, capacidades: [...CAPACIDADES_CONSUMIDOR_V2] } : resposta;
+    return "capacidades" in op ? { ...resposta, capacidades: op.capacidades.filter(c => fluxosSuportadosV2([c]).length > 0) } : resposta;
   }
   return operarMutacaoFilaV2(escopo, op, db);
 }
@@ -169,13 +171,28 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
       } });
       await tx.tentativaAutomatizacao.create({ data: { id: reserva, execucaoId: ex.id, worker: escopo.id, rodada: ex.rodada } });
       await tx.recursoBrowserAutomatizacao.update({ where: { aplicativoId: escopo.aplicativoId }, data: { estado: "OCUPADO", reserva, execucaoId: ex.id, worker: escopo.id, reservaAte, motivo: null, revisao: { increment: 1 }, atualizadoEm: agora } });
-      const etapa = cp.versao === 2 && cp.fase === "EXECUTAR" ? etapaPendenteV2(cp) : undefined;
+      let alvoPiloto = cp.versao === 2 && op.capacidades.some(c => c === CAPACIDADE_IMPULSIONAMENTO_V2) ? alvoImpulsionamento(cp) : null;
+      if (alvoPiloto?.tipo === "CONFERIR") {
+        const pronta = await tx.eventoAutomatizacaoV2.findFirst({ where: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, tipo: "RESULTADO_ETAPA",
+          criadoEm: { gte: new Date(agora.getTime()-90_000) }, AND: [
+            { dados: { path: ["rodada"], equals: ex.rodada } },
+            { dados: { path: ["observacao", "etapaId"], equals: alvoPiloto.etapaId } },
+            { dados: { path: ["observacao", "anuncioId"], equals: alvoPiloto.anuncioId } },
+            { dados: { path: ["observacao", "situacao"], equals: "DISPONIVEL" } }],
+        }, select: { dados: true }, orderBy: [{ criadoEm: "desc" }, { id: "desc" }] });
+        const d = pronta?.dados;
+        const r = resultadoImpulsionamentoSchema.safeParse(d && typeof d === "object" && !Array.isArray(d) ? d.observacao : null);
+        if (r.success && agora.getTime() - new Date(r.data.observadoEm).getTime() <= 90_000 && cp.versao === 2) alvoPiloto = alvoImpulsionamento(cp, true);
+      }
+      const etapaOriginal = cp.versao === 2 && cp.fase === "EXECUTAR" ? etapaPendenteV2(cp) : undefined;
+      const etapa = etapaOriginal && alvoPiloto?.tipo === "CONFERIR" ? { ...etapaOriginal, tipo: "LEITURA" as const } : etapaOriginal;
       await evento(tx, escopo, ex.id, reserva, "FASE_INICIADA", { fase: cp.fase, revisao: ex.revisaoCheckpoint, workerBuild: op.workerBuild, cli: op.cli,
+        ...(alvoPiloto ? { alvoImpulsionamento: alvoPiloto } : {}),
         ...(cp.versao === 2 ? { etapa: etapa ? { id: etapa.id, alvo: etapa.alvo, tipo: etapa.tipo } : null,
           reconciliacaoObrigatoria: cp.reconciliacaoObrigatoria } : {}),
       });
       const trabalho = { execucaoId: ex.id, reserva, revisao: ex.revisaoCheckpoint, checkpoint: cp, markdown, timeoutMs: Math.min(LIMITES_V2.timeoutFaseMs, restante), versoes };
-      return { trabalho: cp.versao === 1 ? trabalhoV2Schema.parse(trabalho) : trabalhoEtapasV2Schema.parse({ ...trabalho, fluxo: cp.fluxo }), aguardarMs: 0 };
+      return { trabalho: cp.versao === 1 ? trabalhoV2Schema.parse(trabalho) : trabalhoEtapasV2Schema.parse({ ...trabalho, fluxo: cp.fluxo, ...(alvoPiloto ? { alvoImpulsionamento: alvoPiloto } : {}) }), aguardarMs: 0 };
     }
 
     const [chave] = await tx.$queryRaw<{ id: string }[]>`
@@ -206,6 +223,7 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
       return { ok: true, revisao: ex.revisaoCheckpoint };
     }
     if (ex.cancelamentoSolicitadoEm && op.acao === "intencao") throw new ConflitoAutomatizacao("Cancelamento solicitado; novas ações estão suspensas.");
+    if (op.acao === "resultado_etapa") return persistirResultadoImpulsionamento({ tx, ex, aplicativoId: escopo.aplicativoId, agora, op });
     if (op.revisaoEsperada !== ex.revisaoCheckpoint) throw new ConflitoAutomatizacao("Checkpoint mudou; reconcilie antes de gravar.");
     if (ex.fluxo !== "SHOPEE_OFERTA_RELAMPAGO") return persistirFaseEtapasV2({ tx, ex, tentativa, escopo, op, agora });
     const anterior = checkpointV2Schema.parse(ex.checkpointV2);

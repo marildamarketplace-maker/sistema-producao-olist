@@ -3,8 +3,9 @@
 A rotina `Impulsionar Produtos Gratuitamente | Shopee` seleciona candidatos em
 `/controle-midia/calendario/divulgacao?mes={MES_ATUAL}&etapa=divulgar&ordem=estoque_desc`.
 O mês é calculado a cada execução em `America/Sao_Paulo`, de 1 a 12.
-Mesmo com a aba aberta na URL correta, deve navegar/recarregar, acionar Atualizar,
-aguardar o carregamento e conferir mês, etapa e Maior estoque na interface.
+Mesmo com a aba aberta na URL correta, deve navegar/recarregar, aguardar a consulta
+e conferir mês, etapa, Maior estoque e o horário da leitura na interface.
+Atualizar é necessário somente se a tabela ainda precisar de nova consulta.
 O dashboard não é fonte alternativa. O saldo individual positivo vem do ERP;
 estoque anunciado na Shopee não substitui essa informação.
 

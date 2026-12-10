@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { aplicarResultadoImpulsionamento, resultadoImpulsionamentoSchema, schemaResultadoImpulsionamento } from "./resultado-impulsionamento";
 import { ZodError } from "zod";
 import { diagnosticarCheckpoint } from "./diagnostico-checkpoint";
 import { ImageAnalysisProviderError } from "@/services/image-analysis/ImageAnalysisProviderError";
@@ -17,9 +19,10 @@ import { LIMITES_V2, diagnosticoFaseV2Schema, processoNaoIniciadoV2Schema, respo
 
 export type ApiEtapasV2 = (corpo: OperacaoConsumidorV2, timeoutMs?: number) => Promise<unknown>;
 export type ExecutarEtapaV2 = (opcoes: {
-  trabalho: TrabalhoEtapasV2; prompt: string; schema: ReturnType<typeof jsonSchemaRespostaEtapasV2>;
+  trabalho: TrabalhoEtapasV2; prompt: string; schema: object;
   signal: AbortSignal; onEvento: (evento: EventoSeguroCodex) => void;
   prepararDespacho: () => number;
+  registrarResultado?: (resultado: unknown) => Promise<{ ok: true }>;
 }) => Promise<unknown>;
 
 class PrazoDespachoEtapasEsgotado extends Error {}
@@ -35,7 +38,7 @@ export async function consumirFaseEtapasV2(opcoes: {
   const prazo = agora().getTime() + trabalho.timeoutMs;
   const fase = faseAtualEtapasV2(trabalho.checkpoint);
   const etapa = fase === "EXECUTAR" ? etapaPendenteV2(trabalho.checkpoint) : undefined;
-  const mutante = faseMutanteEtapasV2(trabalho.checkpoint);
+  const mutante = trabalho.alvoImpulsionamento ? trabalho.alvoImpulsionamento.tipo === "IMPULSIONAR" : faseMutanteEtapasV2(trabalho.checkpoint);
   const canal = trabalho.fluxo === "SHOPEE_IMPULSIONAMENTO" ? "Shopee" : "Rotina";
   let revisao = trabalho.revisao;
   let idOperacao: string | null = null;
@@ -43,7 +46,7 @@ export async function consumirFaseEtapasV2(opcoes: {
   const finalizar = (resposta: RespostaEtapasV2, encerramentoComprovado: boolean) => enviar({
     protocolo: 2, acao: "finalizar", reserva: trabalho.reserva, revisaoEsperada: revisao,
     idOperacao, encerramentoComprovado, desfecho: resposta.desfecho,
-    checkpoint: resposta.checkpoint, resultado: resposta.resultado, resumoWhatsapp: resposta.resumoWhatsapp,
+    checkpoint: trabalho.alvoImpulsionamento ? null : resposta.checkpoint, resultado: resposta.resultado, resumoWhatsapp: resposta.resumoWhatsapp,
   }).then(retorno => ({ desfecho: resposta.desfecho, ...retorno }));
   if (opcoes.signal.aborted) return null;
   const recurso = etapa ? { fluxo: trabalho.fluxo, etapaId: etapa.id, chaveAlvo: etapa.alvo } : undefined;
@@ -90,6 +93,7 @@ export async function consumirFaseEtapasV2(opcoes: {
   };
   const onEvento = (evento: EventoSeguroCodex) => {
     if (++quantidadeEventos >= LIMITES_V2.eventosPorFase) throw new Error("Limite de eventos da fase.");
+    evento = { ...evento, sequencia: quantidadeEventos };
     if (evento.tipo === "fluxo_invalido") { fluxoInvalido = true; fim.abort(); }
     if (evento.tipo === "turno_concluido") turnoConcluido = true;
     if (evento.tipo === "ferramenta_iniciada") {
@@ -110,6 +114,34 @@ export async function consumirFaseEtapasV2(opcoes: {
   let provaNaoIniciado: ProvaProcessoNaoIniciadoV2 | null = null;
   let etapaDiagnostico: "EXECUTOR" | "RESPOSTA" | "TRANSICAO" | "CONCLUSAO" = "EXECUTOR";
   let diagnostico: ReturnType<typeof diagnosticoFaseV2Schema.parse> | undefined;
+  let parcial: ReturnType<typeof aplicarResultadoImpulsionamento> | undefined;
+  let salvando = Promise.resolve();
+  const registrarResultado = async (entrada: unknown) => {
+    const r = resultadoImpulsionamentoSchema.parse(entrada);
+    const salvar = async () => {
+      if (!trabalho.alvoImpulsionamento) throw new Error("Resultado compacto fora do piloto.");
+      if (parcial) {
+        if (!isDeepStrictEqual(parcial.observacao, r)) throw new Error("Outro resultado já foi salvo.");
+        return;
+      }
+      const aplicado = aplicarResultadoImpulsionamento(trabalho.checkpoint, trabalho.alvoImpulsionamento, r, agora());
+      while (eventos.length) await flush();
+      await pendente;
+      if (erroPersistencia) throw new Error("Eventos sem confirmação.");
+      const ack = await enviar({ protocolo: 2, acao: "resultado_etapa", reserva: trabalho.reserva, revisaoEsperada: revisao, idOperacao, observacao: r });
+      revisao = ack.revisao;
+      parcial = aplicado;
+    };
+    const operacao = salvando.then(salvar);
+    salvando = operacao.catch(() => {});
+    await operacao;
+    return { ok: true as const };
+  };
+  const respostaParcial = (): RespostaEtapasV2 => {
+    if (!parcial) throw new Error("Resultado ausente.");
+    return { desfecho: parcial.desfecho, checkpoint: parcial.checkpoint, resultado: parcial.resultado,
+      resumoWhatsapp: parcial.resultado, formularioSalvo: true, evidencia: null };
+  };
   try {
     const trabalhoFase = { ...trabalho, revisao, checkpoint: { ...trabalho.checkpoint, fase } };
     const prompt = promptEtapasV2(trabalhoFase);
@@ -118,10 +150,14 @@ export async function consumirFaseEtapasV2(opcoes: {
     trabalhoFase.timeoutMs = prepararDespacho();
     executorInvocado = true;
     const dado = await opcoes.executar({ trabalho: trabalhoFase, prompt,
-      schema: jsonSchemaRespostaEtapasV2(), signal, onEvento, prepararDespacho });
+      schema: trabalho.alvoImpulsionamento ? schemaResultadoImpulsionamento() : jsonSchemaRespostaEtapasV2(), signal, onEvento, prepararDespacho,
+      ...(trabalho.alvoImpulsionamento ? { registrarResultado } : {}) });
     terminou = true;
     etapaDiagnostico = "RESPOSTA";
-    resposta = respostaEtapasV2Schema.parse(dado);
+    if (trabalho.alvoImpulsionamento) {
+      await registrarResultado(dado);
+      resposta = respostaParcial();
+    } else resposta = respostaEtapasV2Schema.parse(dado);
     etapaDiagnostico = "TRANSICAO";
     if (resposta.checkpoint) {
       validarTransicaoEtapasV2(trabalho.checkpoint, resposta.checkpoint, agora());
@@ -164,6 +200,7 @@ export async function consumirFaseEtapasV2(opcoes: {
     clearInterval(timer);
     while (eventos.length) await flush();
     await pendente;
+    await salvando;
   }
   if (diagnostico && !falhaAntesDespacho && !erroPersistencia) {
     try { await enviar({ protocolo: 2, acao: "eventos", reserva: trabalho.reserva, eventos: [diagnostico] }); }
@@ -180,6 +217,7 @@ export async function consumirFaseEtapasV2(opcoes: {
       resumoWhatsapp: estadoDesatualizado ? `⚠️ ${canal}: leitura desatualizada antes do despacho; reconciliação pendente.` : falhaAntesDespacho === "FALHA_RECUPERAVEL" ? `⚠️ ${canal}: falha local antes do despacho; retomada limitada.` : `❌ ${canal}: CLI não iniciou; confira instalação e permissões.` }, true);
   }
   const encerramentoComprovado = terminou && turnoConcluido && !fluxoInvalido && !emVoo.size && !erroPersistencia && !signal.aborted;
+  if (!resposta && parcial && encerramentoComprovado) resposta = respostaParcial();
   if (!encerramentoComprovado || !resposta) {
     const incerta = mutante || emVoo.size > 0 || fluxoInvalido || erroPersistencia || !turnoConcluido;
     return finalizar({ desfecho: incerta ? "INCERTA" : "FALHA_RECUPERAVEL", checkpoint: null,

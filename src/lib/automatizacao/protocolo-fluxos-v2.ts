@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { alvoImpulsionamentoSchema, resultadoImpulsionamentoSchema } from "./resultado-impulsionamento";
 import {
   CAPACIDADE_WORKER_V2, checkpointV2Schema, eventoV2Schema, operacaoWorkerV2Schema,
   respostaConfiguracaoV2Schema, respostaReservaV2Schema, trabalhoV2Schema, versoesTrabalhoV2Schema,
@@ -9,7 +10,8 @@ import {
 } from "./etapas-v2";
 
 export const CAPACIDADES_CONSUMIDOR_V2 = [CAPACIDADE_WORKER_V2, CAPACIDADE_ETAPAS_V2, CAPACIDADE_IMPULSIONAMENTO_V2] as const;
-const capacidadeSchema = z.enum(CAPACIDADES_CONSUMIDOR_V2);
+export const CAPACIDADE_IMPULSIONAMENTO_LEGADA = "impulsionamento-shopee.etapas.v3" as const;
+const capacidadeSchema = z.enum([...CAPACIDADES_CONSUMIDOR_V2, CAPACIDADE_IMPULSIONAMENTO_LEGADA]);
 const capacidadesSchema = z.array(capacidadeSchema).min(1).max(3).refine(v => new Set(v).size === v.length);
 export const respostaConfiguracaoConsumidorV2Schema = respostaConfiguracaoV2Schema.extend({ capacidades: capacidadesSchema });
 export type RespostaConfiguracaoConsumidorV2 = z.infer<typeof respostaConfiguracaoConsumidorV2Schema>;
@@ -24,6 +26,7 @@ export const trabalhoEtapasV2Schema = z.object({
   fluxo: z.enum(["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO"]), checkpoint: checkpointEtapasV2Schema,
   markdown: z.string().trim().min(1).max(64_000).refine(v => !v.includes("\0")),
   timeoutMs: z.number().int().min(10_000).max(300_000), versoes: versoesTrabalhoV2Schema,
+  alvoImpulsionamento: alvoImpulsionamentoSchema.optional(),
 }).strict().refine(v => v.fluxo === v.checkpoint.fluxo, "Checkpoint incompatível com o fluxo reservado.");
 export type TrabalhoEtapasV2 = z.infer<typeof trabalhoEtapasV2Schema>;
 export const trabalhoConsumidorV2Schema = z.union([trabalhoV2Schema, trabalhoEtapasV2Schema]);
@@ -32,6 +35,7 @@ export const respostaReservaConsumidorV2Schema = z.object({ trabalho: trabalhoCo
 
 export const operacaoConsumidorV2Schema = z.union([
   operacaoWorkerV2Schema,
+  z.object({ ...cas, acao: z.literal("resultado_etapa"), observacao: resultadoImpulsionamentoSchema, idOperacao: z.uuid().nullable() }).strict(),
   z.object({ protocolo: z.literal(2), acao: z.literal("validar"), capacidades: capacidadesSchema }).strict(),
   z.object({ protocolo: z.literal(2), acao: z.literal("reservar"),
     capacidades: capacidadesSchema, workerBuild: versao, cli: versao }).strict(),
@@ -50,7 +54,7 @@ export function fluxosSuportadosV2(capacidades: readonly string[]): string[] {
   return [
     ...(capacidades.includes(CAPACIDADE_WORKER_V2) ? ["SHOPEE_OFERTA_RELAMPAGO"] : []),
     ...(capacidades.includes(CAPACIDADE_ETAPAS_V2) ? ["HABILIDADE_ETAPAS"] : []),
-    ...(capacidades.includes(CAPACIDADE_IMPULSIONAMENTO_V2) ? ["SHOPEE_IMPULSIONAMENTO"] : []),
+    ...(capacidades.includes(CAPACIDADE_IMPULSIONAMENTO_V2) || capacidades.includes(CAPACIDADE_IMPULSIONAMENTO_LEGADA) ? ["SHOPEE_IMPULSIONAMENTO"] : []),
   ];
 }
 

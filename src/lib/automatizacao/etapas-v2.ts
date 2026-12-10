@@ -5,7 +5,7 @@ import { LIMITES_V2, desfechoV2Schema } from "./protocolo-v2";
 import { tamanhoCheckpointJsonbV2 } from "./tamanho-checkpoint-v2";
 
 export const CAPACIDADE_ETAPAS_V2 = "habilidade.etapas.v2" as const;
-export const CAPACIDADE_IMPULSIONAMENTO_V2 = "impulsionamento-shopee.etapas.v3" as const;
+export const CAPACIDADE_IMPULSIONAMENTO_V2 = "impulsionamento-shopee.etapas.v4" as const;
 export const fluxoEtapasV2Schema = z.enum(["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO"]);
 export type FluxoEtapasV2 = z.infer<typeof fluxoEtapasV2Schema>;
 export const faseEtapasV2Schema = z.enum(["PREPARAR", "EXECUTAR", "VERIFICAR"]);

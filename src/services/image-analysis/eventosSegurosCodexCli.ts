@@ -13,6 +13,7 @@ export type EventoSeguroCodex = {
   // Identificador opaco: o valor emitido pelo provedor nunca sai do parser.
   itemId?: string;
   duracaoMs?: number;
+  sequencia?: number;
   motivoFalha?: "TIMEOUT" | "ALVO_DESATUALIZADO" | "ALVO_AMBIGUO" | "ELEMENTO_INDISPONIVEL" | "OUTRA_FALHA";
 };
 

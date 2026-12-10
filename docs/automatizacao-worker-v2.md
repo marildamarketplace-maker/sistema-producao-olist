@@ -53,6 +53,60 @@ injetáveis nos testes (D), sem criar uma hierarquia de classes.
 
 ## Fluxo genérico e impulsionamento
 
+### Piloto de impulsionamento com resultado durável
+
+O consumidor com capacidade `impulsionamento-shopee.etapas.v4` recebe um alvo
+compacto por fase. Depois da preparação existente, `CONFERIR` abre o anúncio/menu
+somente para leitura, sem intenção comercial. Uma disponibilidade salva há até
+90 segundos permite reservar `IMPULSIONAR` para o mesmo anúncio; a intenção é
+persistida antes de qualquer submissão. O agente deve usar referências atuais,
+inspecionar visibilidade/habilitação e limitar a abertura do menu a uma tentativa.
+Cronômetro preexistente vira `JA_ATIVO`, sem atribuir uma ação nova ao lote.
+
+O MCP local `progresso.registrar_resultado` recebe somente etapa, anúncio,
+situação, horário, cronômetro e categoria de motivo. A ponte HTTP escuta apenas
+em loopback, tem token aleatório exclusivo da fase e limita o corpo a 16 KiB.
+O processo MCP não recebe credenciais do ERP. O servidor valida posse, aplicativo,
+lease, revisão, alvo e intenção; constrói o checkpoint e grava o resultado na mesma
+transação. Replay idêntico recebe ACK; um resultado diferente é recusado.
+ACK confirma persistência, não conclusão da rotina. Para uma nova ação confirmada,
+exige-se evento de snapshot posterior ao clique na mesma fase.
+
+Duas falhas de leitura sem avanço no mesmo anúncio e tipo de etapa bloqueiam a
+rodada. A recuperação de leitura preserva a fase e não refaz a seleção; retomada
+manual inicia outro orçamento de falhas. Uma ação possivelmente submetida continua
+exigindo reconciliação e quarentena quando não há prova de encerramento. Uma prova
+já persistida sobrevive à interrupção posterior do CLI. Cancelamento continua
+preservando os efeitos confirmados e vale pela próxima renovação.
+
+Quando a meta ou o esgotamento previsto no contrato foi atingido, o servidor
+encerra usando os resultados pós-ação já aceitos, desde que todos os anúncios
+confirmados tenham cronômetros ainda válidos e a fase tenha encerramento comprovado.
+Não despacha uma auditoria completa adicional. Históricos anteriores sem essas
+provas usam `CONFERIR_FINAL`, um anúncio por fase. Continuações com avanço ficam
+imediatamente disponíveis; falhas mantêm backoff. O limite por fase segue em cinco
+minutos, sem aumentar automaticamente o orçamento de preparação.
+
+Consumidores v3 conservam o contrato anterior. Publicar o servidor não atualiza
+o processo da VM: o novo consumidor precisa do checkout atualizado e reinício.
+V1, ofertas e habilidade genérica preservam seus contratos. O piloto não altera
+schema, launcher, RLS, fonte do calendário nem integrações comerciais.
+
+Egress: resultado compacto e consultas com projeções/limites, sem catálogo inteiro.
+Há um POST adicional por fase e leituras de eventos para validar provas; o prompt
+comercial envia apenas o candidato do alvo. Evitar a auditoria repetida reduz
+chamadas quando já existem provas aceitas, mas bytes e custos em produção não
+foram medidos. Não há promessa de economia monetária.
+
+Validação local do piloto em 10/12/2026: suíte de automação com 370 testes
+aprovados e um teste de browser persistente desativado; após os ajustes finais,
+54 regressões focadas passaram, incluindo MCP real em loopback, PostgreSQL
+temporário, interrupção após ACK, quarentena e conclusão determinística. TypeScript,
+ESLint dos arquivos alterados e build Next passaram (build com avisos preexistentes).
+O bootstrap do pnpm não conseguiu verificar/obter a versão fixada; foram usados
+os binários já instalados, sem alterar dependências ou lockfile. Sem acesso à VM
+ou validação comercial na Shopee real.
+
 O checkpoint de etapas usa `versao: 2` e identifica o fluxo. O checkpoint legado
 de ofertas permanece em `versao: 1`; o histórico e os contratos de recuperação
 existentes são preservados. A versão do checkpoint é distinta do número do

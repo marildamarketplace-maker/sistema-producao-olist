@@ -173,6 +173,7 @@ const eventoFerramentaV2Schema = z.object({
   tipo: z.enum(["ferramenta_iniciada", "ferramenta_concluida", "ferramenta_falhou", "turno_concluido", "fluxo_invalido"]),
   ferramenta: z.enum(["browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option", "browser_wait_for", "browser_tabs", "browser_take_screenshot", "browser_handle_dialog", "browser_hover", "browser_drag", "browser_resize", "desconhecida"]).optional(),
   itemId: z.string().regex(/^[a-f0-9]{64}$/).optional(), duracaoMs: z.number().finite().nonnegative().max(86_400_000).optional(),
+  sequencia: z.number().int().positive().max(300).optional(),
   motivoFalha: z.enum(["TIMEOUT", "ALVO_DESATUALIZADO", "ALVO_AMBIGUO", "ELEMENTO_INDISPONIVEL", "OUTRA_FALHA"]).optional(),
 }).strict();
 export const processoNaoIniciadoV2Schema = z.object({ tipo: z.literal("processo_nao_iniciado"), processoIniciado: z.literal(false),

@@ -10,7 +10,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { criarPostgresMemoria } from "./helpers/postgres-memoria";
 import { checkpointEtapasV2Schema, checkpointInicialEtapasV2, hashProgressoEtapasV2, type CheckpointEtapasV2, type EtapaPlanoV2 } from "../src/lib/automatizacao/etapas-v2";
 import { CAPACIDADE_WORKER_V2, checkpointV2Schema, respostaMutacaoV2Schema, trabalhoV2Schema, type CheckpointV2 } from "../src/lib/automatizacao/protocolo-v2";
-import { CAPACIDADES_CONSUMIDOR_V2, respostaReservaConsumidorV2Schema, trabalhoEtapasV2Schema, type OperacaoConsumidorV2, type TrabalhoEtapasV2 } from "../src/lib/automatizacao/protocolo-fluxos-v2";
+import { CAPACIDADES_CONSUMIDOR_V2, CAPACIDADE_IMPULSIONAMENTO_LEGADA, respostaReservaConsumidorV2Schema, trabalhoEtapasV2Schema, type OperacaoConsumidorV2, type TrabalhoEtapasV2 } from "../src/lib/automatizacao/protocolo-fluxos-v2";
 
 const migrationFluxos = "20261209115441_automatizacao_v2_fluxos";
 const json = (v: unknown) => JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue;
@@ -91,7 +91,7 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
       return db.execucaoAutomatizacao.create({ data: { id: opcoes.id, aplicativoId, rotinaId: rotina.id, versaoId: versao.id,
         previstoEm: new Date(0), disponivelEm: opcoes.disponivelEm ?? new Date(0), motor, fluxo, checkpointV2: opcoes.cp ? json(opcoes.cp) : undefined } });
     };
-    const reservar = async (capacidades: (typeof CAPACIDADES_CONSUMIDOR_V2)[number][] = [...CAPACIDADES_CONSUMIDOR_V2]) => respostaReservaConsumidorV2Schema.parse(await operarFilaV2(escopo, {
+    const reservar = async (capacidades: Extract<OperacaoConsumidorV2, { acao: "reservar" }>["capacidades"] = [CAPACIDADES_CONSUMIDOR_V2[0], CAPACIDADES_CONSUMIDOR_V2[1], CAPACIDADE_IMPULSIONAMENTO_LEGADA]) => respostaReservaConsumidorV2Schema.parse(await operarFilaV2(escopo, {
       protocolo: 2, acao: "reservar", capacidades, workerBuild: "teste.fluxos", cli: "0.1",
     }, db));
     const enviar = async (op: OperacaoConsumidorV2) => respostaMutacaoV2Schema.parse(await operarFilaV2(escopo, op, db));
@@ -304,6 +304,107 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     assert.deepEqual(r.impulsionamentoLiberadoEm, primeiro.impulsionamentoLiberadoEm);
     const salvo = checkpointEtapasV2Schema.parse((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } })).checkpointV2);
     assert.equal(salvo.impulsionamento?.candidatos[0].estado, "CONFIRMADO");
+  });
+
+  function checkpointPiloto() {
+    const data = new Date().toISOString();
+    return checkpointEtapasV2Schema.parse({ ...checkpointInicialEtapasV2("SHOPEE_IMPULSIONAMENTO", new Date()),
+      fase: "EXECUTAR", objetivo: "Impulsionar um anúncio", criteriosConclusao: ["Cronômetro após ação"],
+      plano: [etapa("MUTACAO")], reconciliacaoObrigatoria: false, ultimaVerificacaoEm: data,
+      impulsionamento: { limite: 1, fonte: { calendario: { origem: "CALENDARIO_DIVULGACAO", ...periodoCalendario(new Date()), atualizadoEm: data },
+        pagina: 1, paginasLidas: [1], coberturaCompleta: false, esgotada: false }, vagasEsgotadas: false, vagasVerificadasEm: null,
+        candidatos: [{ sku: "6629-F", estampa: "6629", saldoERP: 30, ordemERP: 0, anuncioId: "12345", estado: "PENDENTE", motivo: null, cronometroSegundos: null, verificadoEm: null }] } });
+  }
+  async function trilhaPiloto(c: Awaited<ReturnType<typeof cenario>>, w: TrabalhoEtapasV2, clique = false) {
+    await c.enviar({ protocolo: 2, acao: "eventos", reserva: w.reserva, eventos: [
+      { tipo: "fase_preparada", fase: w.checkpoint.fase, hashPromptFase: "a".repeat(64) },
+      ...(clique ? [
+        { tipo: "ferramenta_iniciada" as const, ferramenta: "browser_click" as const, itemId: "b".repeat(64), sequencia: 1 },
+        { tipo: "ferramenta_concluida" as const, ferramenta: "browser_click" as const, itemId: "b".repeat(64), sequencia: 2 },
+      ] : []),
+      { tipo: "ferramenta_iniciada", ferramenta: "browser_snapshot", itemId: "c".repeat(64), sequencia: 3 },
+      { tipo: "ferramenta_concluida", ferramenta: "browser_snapshot", itemId: "c".repeat(64), sequencia: 4 },
+      { tipo: "turno_concluido", sequencia: 5 },
+    ] });
+  }
+  await t.test("piloto persiste antes do fim, aceita replay idêntico e conclui sem auditoria extra", async () => {
+    const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO", { cp: checkpointPiloto() });
+    let w = trabalhoEtapasV2Schema.parse((await c.reservar([...CAPACIDADES_CONSUMIDOR_V2])).trabalho);
+    assert.equal(w.alvoImpulsionamento?.tipo, "CONFERIR");
+    await trilhaPiloto(c, w);
+    const observacao = { etapaId: "conferir-alvo", anuncioId: "12345", situacao: "DISPONIVEL" as const, observadoEm: new Date().toISOString(), cronometroSegundos: null, motivo: "NENHUM" as const };
+    const op = { protocolo: 2 as const, acao: "resultado_etapa" as const, reserva: w.reserva, revisaoEsperada: w.revisao, observacao, idOperacao: null };
+    const ack = await c.enviar(op);
+    assert.deepEqual(await c.enviar(op), ack);
+    await assert.rejects(c.enviar({ ...op, observacao: { ...observacao, situacao: "FALHA_LEITURA", motivo: "TIMEOUT" } }));
+    await assert.rejects(c.finalizar(w, w.checkpoint, "CONTINUAR", ack.revisao));
+    await c.finalizar(w, null, "CONTINUAR", ack.revisao);
+    await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: new Date(0) } });
+    w = trabalhoEtapasV2Schema.parse((await c.reservar([...CAPACIDADES_CONSUMIDOR_V2])).trabalho);
+    assert.equal(w.alvoImpulsionamento?.tipo, "IMPULSIONAR");
+    const idOperacao = randomUUID();
+    const intencao = await c.enviar({ protocolo: 2, acao: "intencao", reserva: w.reserva, revisaoEsperada: w.revisao, idOperacao,
+      tipo: "EXECUTAR_ETAPA", recurso: { fluxo: w.fluxo, etapaId: "conferir-alvo", chaveAlvo: "12345" } });
+    const salvar = { ...op, reserva: w.reserva, revisaoEsperada: intencao.revisao, idOperacao,
+      observacao: { ...observacao, situacao: "IMPULSIONADO" as const, observadoEm: new Date().toISOString(), cronometroSegundos: 14_390 } };
+    await assert.rejects(c.enviar(salvar));
+    await trilhaPiloto(c, w, true);
+    const salvo = await c.enviar(salvar);
+    assert.equal(checkpointEtapasV2Schema.parse((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } })).checkpointV2).impulsionamento?.candidatos[0].estado, "CONFIRMADO");
+    assert.equal((await c.finalizar(w, null, "CONTINUAR", salvo.revisao, idOperacao)).status, "CONCLUIDA");
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "FASE_INICIADA" } }), 2);
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "INTENCAO" } }), 1);
+  });
+  await t.test("piloto limita duas falhas por anúncio e preserva a fase sem voltar à seleção", async () => {
+    const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO", { cp: checkpointPiloto() });
+    for (let i = 0; i < 2; i++) {
+      const w = trabalhoEtapasV2Schema.parse((await c.reservar([...CAPACIDADES_CONSUMIDOR_V2])).trabalho);
+      assert.equal(w.alvoImpulsionamento?.tipo, "CONFERIR");
+      await trilhaPiloto(c, w);
+      const ack = await c.enviar({ protocolo: 2, acao: "resultado_etapa", reserva: w.reserva, revisaoEsperada: w.revisao, idOperacao: null,
+        observacao: { etapaId: "conferir-alvo", anuncioId: "12345", situacao: "FALHA_LEITURA", observadoEm: new Date().toISOString(), cronometroSegundos: null, motivo: "TIMEOUT" } });
+      // Mesmo que o cliente peça CONTINUAR, o resultado durável determina a falha.
+      assert.equal((await c.finalizar(w, null, "CONTINUAR", ack.revisao)).status, i ? "BLOQUEADA" : "AGUARDANDO_RETRY");
+      const e = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+      assert.equal(checkpointEtapasV2Schema.parse(e.checkpointV2).fase, "EXECUTAR");
+      assert.equal(e.preparacaoFases, 0);
+      await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: new Date(0) } });
+    }
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "INTENCAO" } }), 0);
+  });
+
+  await t.test("piloto distingue cronômetro preexistente de submissão incerta e preserva confirmação interrompida", async () => {
+    for (const situacao of ["JA_ATIVO", "INCERTO", "IMPULSIONADO"] as const) {
+      const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO", { cp: checkpointPiloto() });
+      let w = trabalhoEtapasV2Schema.parse((await c.reservar([...CAPACIDADES_CONSUMIDOR_V2])).trabalho);
+      await trilhaPiloto(c, w);
+      const observacao = { etapaId: "conferir-alvo", anuncioId: "12345", observadoEm: new Date().toISOString(), cronometroSegundos: null, motivo: "NENHUM" as const };
+      if (situacao === "JA_ATIVO") {
+        const ack = await c.enviar({ protocolo: 2, acao: "resultado_etapa", reserva: w.reserva, revisaoEsperada: w.revisao, idOperacao: null,
+          observacao: { ...observacao, situacao, cronometroSegundos: 14000 } });
+        await c.finalizar(w, null, "CONTINUAR", ack.revisao);
+        const cp = checkpointEtapasV2Schema.parse((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } })).checkpointV2);
+        assert.equal(cp.fase, "PREPARAR");
+        assert.equal(cp.impulsionamento?.candidatos[0].estado, "JA_ATIVO");
+        assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "INTENCAO" } }), 0);
+        continue;
+      }
+      const pronta = await c.enviar({ protocolo: 2, acao: "resultado_etapa", reserva: w.reserva, revisaoEsperada: w.revisao, idOperacao: null, observacao: { ...observacao, situacao: "DISPONIVEL" } });
+      await c.finalizar(w, null, "CONTINUAR", pronta.revisao);
+      w = trabalhoEtapasV2Schema.parse((await c.reservar([...CAPACIDADES_CONSUMIDOR_V2])).trabalho);
+      assert.equal(w.alvoImpulsionamento?.tipo, "IMPULSIONAR");
+      const idOperacao = randomUUID();
+      const i = await c.enviar({ protocolo: 2, acao: "intencao", reserva: w.reserva, revisaoEsperada: w.revisao, idOperacao, tipo: "EXECUTAR_ETAPA", recurso: { fluxo: w.fluxo, etapaId: "conferir-alvo", chaveAlvo: "12345" } });
+      await trilhaPiloto(c, w, true);
+      const ack = await c.enviar({ protocolo: 2, acao: "resultado_etapa", reserva: w.reserva, revisaoEsperada: i.revisao, idOperacao,
+        observacao: { ...observacao, observadoEm: new Date().toISOString(), situacao, cronometroSegundos: situacao === "IMPULSIONADO" ? 14000 : null, motivo: situacao === "INCERTO" ? "TIMEOUT" : "NENHUM" } });
+      const fim = await c.enviar({ protocolo: 2, acao: "finalizar", reserva: w.reserva, revisaoEsperada: ack.revisao, idOperacao,
+        desfecho: "CONTINUAR", checkpoint: null, encerramentoComprovado: situacao === "INCERTO", resultado: "Fim da fixture", resumoWhatsapp: "Fixture" });
+      assert.equal(fim.status, "QUARENTENA");
+      const salvo = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+      assert.ok(salvo.intencaoV2);
+      assert.equal(checkpointEtapasV2Schema.parse(salvo.checkpointV2).impulsionamento?.candidatos[0].estado, situacao === "IMPULSIONADO" ? "CONFIRMADO" : "PENDENTE");
+    }
   });
 
   await t.test("CHECK aceita os três fluxos e V1; rejeita motor/fluxo incompatível e conserva JSONB e exclusividade", async () => {

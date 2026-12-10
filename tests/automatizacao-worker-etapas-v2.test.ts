@@ -7,6 +7,7 @@ import { type OperacaoConsumidorV2, type TrabalhoEtapasV2 } from "../src/lib/aut
 import { consumirFaseEtapasV2, type ApiEtapasV2 } from "../src/lib/automatizacao/worker-etapas-v2";
 import { ImageAnalysisProviderError } from "../src/services/image-analysis/ImageAnalysisProviderError";
 import type { EventoSeguroCodex } from "../src/services/image-analysis/executarCodexCli";
+import { aplicarResultadoImpulsionamento } from "../src/lib/automatizacao/resultado-impulsionamento";
 
 const agora = new Date("2030-05-15T12:00:00.000Z"), data = agora.toISOString();
 const id = "11111111-1111-4111-8111-111111111111";
@@ -67,6 +68,52 @@ function fim(chamadas: OperacaoConsumidorV2[]) {
   return ultima;
 }
 const signal = () => new AbortController().signal;
+
+test("piloto salva a observação durante a fase, antes da resposta final, sem intenção de leitura", async () => {
+  const f = fila(), cp = checkpoint("SHOPEE_IMPULSIONAMENTO");
+  const observacao = { etapaId: "etapa-1", anuncioId: "12345", situacao: "DISPONIVEL", observadoEm: data, cronometroSegundos: null, motivo: "NENHUM" };
+  await consumirFaseEtapasV2({ trabalho: { ...trabalho(cp), alvoImpulsionamento: { tipo: "CONFERIR", etapaId: "etapa-1", anuncioId: "12345" } },
+    api: f.api, signal: signal(), agora: () => agora, executar: async ({ onEvento, registrarResultado, prompt }) => {
+      assert.match(prompt, /progresso.registrar_resultado/);
+      assert.ok(registrarResultado);
+      conferir(onEvento);
+      await registrarResultado(observacao);
+      assert.ok(f.chamadas.some(c => c.acao === "resultado_etapa"));
+      await registrarResultado(observacao);
+      assert.equal(f.chamadas.filter(c => c.acao === "resultado_etapa").length, 1);
+      onEvento({ tipo: "turno_concluido" });
+      return observacao;
+    } });
+  assert.equal(f.chamadas.some(c => c.acao === "intencao"), false);
+  assert.equal(fim(f.chamadas).desfecho, "CONTINUAR");
+  assert.equal(fim(f.chamadas).checkpoint, null);
+});
+
+test("piloto preserva resultado parcial quando o executor é interrompido e não libera chamadas incertas", async () => {
+  const f = fila(), cp = checkpoint("SHOPEE_IMPULSIONAMENTO");
+  await consumirFaseEtapasV2({ trabalho: { ...trabalho(cp), alvoImpulsionamento: { tipo: "CONFERIR", etapaId: "etapa-1", anuncioId: "12345" } },
+    api: f.api, signal: signal(), agora: () => agora, executar: async ({ onEvento, registrarResultado }) => {
+      conferir(onEvento);
+      await registrarResultado!({ etapaId: "etapa-1", anuncioId: "12345", situacao: "DISPONIVEL", observadoEm: data, cronometroSegundos: null, motivo: "NENHUM" });
+      throw new Error("Interrupção depois do ACK");
+    } });
+  assert.equal(f.chamadas.filter(c => c.acao === "resultado_etapa").length, 1);
+  assert.equal(fim(f.chamadas).desfecho, "INCERTA");
+  assert.equal(fim(f.chamadas).encerramentoComprovado, false);
+});
+
+test("redutor do piloto recusa alvo, situação e tempo fora da autorização", () => {
+  const cp = checkpoint("SHOPEE_IMPULSIONAMENTO"), alvo = { tipo: "CONFERIR" as const, etapaId: "etapa-1", anuncioId: "12345" };
+  const r = { etapaId: alvo.etapaId, anuncioId: alvo.anuncioId, situacao: "DISPONIVEL", observadoEm: data, cronometroSegundos: null, motivo: "NENHUM" };
+  assert.throws(() => aplicarResultadoImpulsionamento(cp, alvo, { ...r, anuncioId: "99999" }, agora));
+  assert.throws(() => aplicarResultadoImpulsionamento(cp, alvo, { ...r, situacao: "IMPULSIONADO", cronometroSegundos: 14000 }, agora));
+  assert.throws(() => aplicarResultadoImpulsionamento(cp, alvo, { ...r, observadoEm: new Date(agora.getTime()+1).toISOString() }, agora));
+  assert.throws(() => aplicarResultadoImpulsionamento(cp, alvo, { ...r, checkpoint: cp }, agora));
+  const ativo = aplicarResultadoImpulsionamento(cp, alvo, { ...r, situacao: "JA_ATIVO", cronometroSegundos: 14000 }, agora);
+  assert.equal(ativo.checkpoint.fase, "PREPARAR");
+  assert.equal(ativo.checkpoint.impulsionamento?.candidatos[0].estado, "JA_ATIVO");
+  assert.equal(cp.impulsionamento?.candidatos[0].estado, "PENDENTE");
+});
 
 test("preparação genérica usa a habilidade real e persiste o plano sem regras fixas de oferta", async () => {
   const base = checkpointInicialEtapasV2("HABILIDADE_ETAPAS", agora), f = fila();

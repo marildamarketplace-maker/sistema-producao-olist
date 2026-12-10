@@ -22,6 +22,7 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   exigirTrilhaCompleta?: boolean;
   preparacaoShopee?: boolean;
   reconciliacaoConcluida?: boolean;
+  avancoOperacional?: boolean;
 }) {
   const { tx, ex, op, agora, escopo, tentativa, faseExecutada, intencao, anterior, proximo } = o;
   const trilha = await tx.eventoAutomatizacaoV2.findMany({
@@ -65,7 +66,7 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   const preparacaoFases = resolveu ? 0 : emPreparacao ? ex.preparacaoFases + 1 : ex.preparacaoFases;
   const preparacaoInicioEm = resolveu ? null : emPreparacao ? ex.preparacaoInicioEm ?? tentativa.iniciadaEm : ex.preparacaoInicioEm;
   const limitePreparacao = emPreparacao && (restantePreparacao(ex, agora) <= 0 || !resolveu && restantePreparacao({ preparacaoInicioEm, preparacaoFases }, agora) <= 0);
-  const avancou = o.progresso(proximo) !== (ex.hashInicioV2 ?? o.progresso(anterior));
+  const avancou = !!o.avancoOperacional || o.progresso(proximo) !== (ex.hashInicioV2 ?? o.progresso(anterior));
   // Falha técnica e a leitura obrigatória de recuperação usam o orçamento de
   // falhas/fases; não esgotam a trava de progresso antes da próxima tentativa.
   const recuperacao = o.exigirTrilhaCompleta && !incerta &&
@@ -88,7 +89,7 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
     checkpointV2: json(checkpoint), resumoV2: json(o.resumo(checkpoint, revisao, status === "CONCLUIDA" ? null : resultadoFinal.slice(0, 360))),
     revisaoCheckpoint: revisao, falhasV2: falhas, semProgressoV2: semProgresso,
     intencaoV2: incerta ? ex.intencaoV2 ?? Prisma.DbNull : Prisma.DbNull,
-    disponivelEm: new Date(agora.getTime() + (retry ? Math.min(300_000, LIMITES_V2.backoffInicialMs * 2 ** Math.max(0, falhas - 1)) : LIMITES_V2.backoffInicialMs)),
+    disponivelEm: new Date(agora.getTime() + (retry ? Math.min(300_000, LIMITES_V2.backoffInicialMs * 2 ** Math.max(0, falhas - 1)) : o.avancoOperacional ? 0 : LIMITES_V2.backoffInicialMs)),
   } });
   await tx.tentativaAutomatizacao.update({ where: { id: op.reserva }, data: { status, resultado: resultadoFinal, encerradaEm: agora } });
   await tx.recursoBrowserAutomatizacao.update({ where: { aplicativoId: escopo.aplicativoId }, data: {

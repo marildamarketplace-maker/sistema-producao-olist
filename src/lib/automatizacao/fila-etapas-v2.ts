@@ -1,4 +1,6 @@
 import { registrarIntervaloImpulsionamento } from "./intervalo-impulsionamento";
+import { alvoImpulsionamentoSchema, resultadoImpulsionamentoSchema } from "./resultado-impulsionamento";
+import { impulsionamentoConcluido, proximaConferenciaFinal } from "./etapas-v2";
 import { resolveuCandidato } from "./preparacao-impulsionamento";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type ExecucaoAutomatizacao, type TentativaAutomatizacao } from "@prisma/client";
@@ -18,7 +20,7 @@ const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.Inp
 type Operacao = Extract<OperacaoConsumidorV2, { acao: "intencao" | "checkpoint" | "finalizar" }>;
 const inicioFaseSchema = z.object({ fase: faseEtapasV2Schema, reconciliacaoObrigatoria: z.boolean(), etapa: z.object({
   id: z.string().min(1).max(80), alvo: z.string().min(1).max(300), tipo: z.enum(["LEITURA", "MUTACAO"]),
-}).strict().nullable() }).passthrough();
+}).strict().nullable(), alvoImpulsionamento: alvoImpulsionamentoSchema.optional() }).passthrough();
 
 /** Regras do plano; posse, CAS, eventos e reserva são conferidos no coordenador comum. */
 export async function persistirFaseEtapasV2(o: {
@@ -35,6 +37,7 @@ export async function persistirFaseEtapasV2(o: {
   const ancora = inicioFaseSchema.safeParse(dados);
   if (!ancora.success) throw new ConflitoAutomatizacao("Fase ou etapa autorizada indisponível; reconcilie antes de continuar.");
   const fase = ancora.data.fase, atual = ancora.data.etapa;
+  const piloto = ancora.data.alvoImpulsionamento;
   const intencao = ex.intencaoV2 ? intencaoEtapaV2Schema.parse(ex.intencaoV2) : null;
   if (op.acao === "intencao") {
     if (op.tipo !== "EXECUTAR_ETAPA" || fase !== "EXECUTAR" || atual?.tipo !== "MUTACAO" ||
@@ -56,6 +59,7 @@ export async function persistirFaseEtapasV2(o: {
     await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { intencaoV2: json({ idOperacao: op.idOperacao, ...dados }) } });
     return { ok: true as const, revisao: ex.revisaoCheckpoint };
   }
+  if (piloto && op.checkpoint) throw new ConflitoAutomatizacao("O piloto recebe observações; o checkpoint pertence ao servidor.");
   const proximo = op.checkpoint ? checkpointEtapasV2Schema.parse(op.checkpoint) : anterior;
   try { validarTransicaoEtapasV2(anterior, proximo, agora); }
   catch { throw new ConflitoAutomatizacao("Transição de etapas inválida; preserve o plano, alvo e progresso confirmado."); }
@@ -68,7 +72,7 @@ export async function persistirFaseEtapasV2(o: {
     const novosConfirmados = proximo.impulsionamento?.candidatos.filter(c => c.estado === "CONFIRMADO" && anterior.impulsionamento?.candidatos.find(a => a.anuncioId === c.anuncioId)?.estado !== "CONFIRMADO") ?? [];
     if (novosConfirmados.some(c => c.anuncioId !== intencao?.recurso.chaveAlvo)) throw new ConflitoAutomatizacao("Impulsionamento fora do alvo da intenção.");
   }
-  if (op.acao === "finalizar" && ["SUCESSO", "SEM_TRABALHO"].includes(op.desfecho) && fase !== "VERIFICAR") throw new ConflitoAutomatizacao("Sucesso exige uma fase final de verificação.");
+  if (op.acao === "finalizar" && ["SUCESSO", "SEM_TRABALHO"].includes(op.desfecho) && fase !== "VERIFICAR" && !piloto) throw new ConflitoAutomatizacao("Sucesso exige uma fase final de verificação.");
   const reconciliacaoConcluida = ancora.data.reconciliacaoObrigatoria && !proximo.reconciliacaoObrigatoria;
   if (reconciliacaoConcluida && (fase !== "PREPARAR" || !proximo.ultimaVerificacaoEm ||
     new Date(proximo.ultimaVerificacaoEm) > agora || agora.getTime() - new Date(proximo.ultimaVerificacaoEm).getTime() > LIMITES_V2.validadeVerificacaoMs)) {
@@ -93,9 +97,53 @@ export async function persistirFaseEtapasV2(o: {
     await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "CHECKPOINT", dados: json({ fase: proximo.fase, revisao, resolucao: resolveu }) } });
     return { ok: true as const, revisao };
   }
-  return encerrarFaseV2({ tx, ex, tentativa, escopo, op, agora, faseExecutada: fase, intencao, anterior, proximo, exigirTrilhaCompleta: true, reconciliacaoConcluida, preparacaoShopee: fase === "PREPARAR" || fase === "EXECUTAR" && atual?.tipo !== "MUTACAO",
-    progresso: hashProgressoEtapasV2, reconciliar: cp => reconciliarEtapasV2(cp, null), resumo: resumoEtapasV2,
-    validarConclusao: () => validarConclusaoEtapasV2(respostaEtapasV2Schema.parse({ desfecho: op.desfecho, checkpoint: proximo,
-      resultado: op.resultado, resumoWhatsapp: op.resumoWhatsapp, formularioSalvo: true, evidencia: null }), agora),
+  let fechamento = op, manterFase = false, avancouNoPiloto = false, conclusaoComprovada = false;
+  if (piloto) {
+    const registro = await tx.eventoAutomatizacaoV2.findUnique({ where: { execucaoId_idOperacao: { execucaoId: ex.id, idOperacao: `resultado:${op.reserva}` } }, select: { dados: true } });
+    const d = registro?.dados;
+    const r = resultadoImpulsionamentoSchema.safeParse(d && typeof d === "object" && !Array.isArray(d) ? d.observacao : null);
+    if (!r.success && ["CONTINUAR", "SUCESSO", "SEM_TRABALHO"].includes(op.desfecho)) throw new ConflitoAutomatizacao("Etapa sem resultado durável.");
+    manterFase = piloto.tipo !== "IMPULSIONAR";
+    if (r.success) {
+      const desfecho = r.data.situacao === "INCERTO" || piloto.tipo === "IMPULSIONAR" && r.data.situacao === "BLOQUEADO" ? "INCERTA"
+        : r.data.situacao === "BLOQUEADO" ? "BLOQUEADA" : r.data.situacao === "FALHA_LEITURA" ? "FALHA_RECUPERAVEL" : "CONTINUAR";
+      fechamento = { ...op, desfecho };
+      avancouNoPiloto = ["DISPONIVEL", "IMPULSIONADO", "JA_ATIVO", "CONFERIDO"].includes(r.data.situacao);
+      const ultimoAvanco = r.data.situacao === "FALHA_LEITURA" ? await tx.eventoAutomatizacaoV2.findFirst({ where: {
+        aplicativoId: escopo.aplicativoId, execucaoId: ex.id, tipo: "RESULTADO_ETAPA", AND: [
+          { dados: { path: ["rodada"], equals: ex.rodada } }, { dados: { path: ["alvo", "tipo"], equals: piloto.tipo } },
+          { dados: { path: ["observacao", "anuncioId"], equals: piloto.anuncioId } },
+          { dados: { path: ["desfecho"], equals: "CONTINUAR" } }],
+      }, select: { criadoEm: true }, orderBy: [{ criadoEm: "desc" }, { id: "desc" }] }) : null;
+      const falhas = r.data.situacao === "FALHA_LEITURA" ? await tx.eventoAutomatizacaoV2.count({ where: {
+        aplicativoId: escopo.aplicativoId, execucaoId: ex.id, tipo: "RESULTADO_ETAPA", ...(ultimoAvanco ? { criadoEm: { gt: ultimoAvanco.criadoEm } } : {}), AND: [
+          { dados: { path: ["rodada"], equals: ex.rodada } },
+          { dados: { path: ["alvo", "tipo"], equals: piloto.tipo } }, { dados: { path: ["observacao", "anuncioId"], equals: piloto.anuncioId } },
+          { dados: { path: ["observacao", "situacao"], equals: "FALHA_LEITURA" } }],
+      } }) : 0;
+      if (falhas >= 2) fechamento = { ...op, desfecho: "BLOQUEADA", resultado: `Duas leituras sem avanço no anúncio ${piloto.anuncioId}. Motivo: ${r.data.motivo}. Intervenção necessária.` };
+      if (impulsionamentoConcluido(proximo) && proximo.fluxo === "SHOPEE_IMPULSIONAMENTO") {
+        const confirmados = proximo.impulsionamento.candidatos.filter(c => c.estado === "CONFIRMADO");
+        const provas = await tx.eventoAutomatizacaoV2.findMany({ where: { execucaoId: ex.id, aplicativoId: escopo.aplicativoId,
+          tipo: "RESULTADO_ETAPA", dados: { path: ["observacao", "situacao"], equals: "IMPULSIONADO" } }, select: { dados: true }, take: 100 });
+        conclusaoComprovada = confirmados.length > 0 && confirmados.every(c => provas.some(p => {
+          const d = p.dados;
+          const v = resultadoImpulsionamentoSchema.safeParse(d && typeof d === "object" && !Array.isArray(d) ? d.observacao : null);
+          return v.success && v.data.anuncioId === c.anuncioId && v.data.observadoEm === c.verificadoEm &&
+            new Date(v.data.observadoEm).getTime() + (v.data.cronometroSegundos ?? 0)*1000 > agora.getTime();
+        }));
+        if (conclusaoComprovada || piloto.tipo === "CONFERIR_FINAL" && !proximaConferenciaFinal(proximo) && r.data.situacao === "CONFERIDO") {
+          fechamento = { ...op, desfecho: "SUCESSO", resultado: "Shopee: lote concluído com as comprovações salvas. Nenhum impulsionamento foi repetido.", resumoWhatsapp: "✅ Shopee: lote concluído com comprovações salvas." };
+        }
+      }
+    }
+  }
+  return encerrarFaseV2({ tx, ex, tentativa, escopo, op: fechamento, agora, faseExecutada: fase, intencao, anterior, proximo, exigirTrilhaCompleta: true, reconciliacaoConcluida, preparacaoShopee: !piloto && (fase === "PREPARAR" || fase === "EXECUTAR" && atual?.tipo !== "MUTACAO"), avancoOperacional: avancouNoPiloto,
+    progresso: hashProgressoEtapasV2, reconciliar: cp => manterFase && fechamento.desfecho !== "INCERTA" && fechamento.encerramentoComprovado ? cp : reconciliarEtapasV2(cp, null), resumo: resumoEtapasV2,
+    validarConclusao: () => {
+      const resposta = respostaEtapasV2Schema.parse({ desfecho: fechamento.desfecho, checkpoint: proximo,
+        resultado: fechamento.resultado, resumoWhatsapp: fechamento.resumoWhatsapp, formularioSalvo: true, evidencia: null });
+      if (!conclusaoComprovada) validarConclusaoEtapasV2(resposta, agora);
+    },
   });
 }

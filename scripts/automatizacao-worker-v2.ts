@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { abrirPonteProgresso } from "../src/lib/automatizacao/ponte-progresso";
 import { setTimeout as esperar } from "node:timers/promises";
 import { carregarAmbienteWorkerV2, ErroInicializacaoWorkerV2, prepararWorkerV2 } from "../src/lib/automatizacao/inicializacao-worker-v2";
 import { renovarEnquantoValida } from "../src/lib/automatizacao/renovacao";
@@ -26,13 +27,21 @@ async function main() {
   if (args[0] === "--validar") return;
   let fasesProcessadas = 0;
   let aguardandoTrabalho = false;
+  const scriptProgresso = resolve("scripts/automatizacao-progresso-mcp.ts");
   // O despacho isolado é compartilhado pelos fluxos; regras e checkpoints ficam nos runners.
   const executar = async (options: {
     schema: object; prompt: string; signal: AbortSignal;
     onEvento: (evento: EventoSeguroCodex) => void; prepararDespacho: () => number;
+    registrarResultado?: (entrada: unknown) => Promise<{ ok: true }>;
   }) => {
     const cwd = await mkdtemp(join(tmpdir(), "erp-automatizacao-v2-"));
+    let ponte: Awaited<ReturnType<typeof abrirPonteProgresso>> | undefined;
     try {
+      ponte = options.registrarResultado ? await abrirPonteProgresso(options.registrarResultado) : undefined;
+      const progresso = ponte ? Object.entries({ command: process.execPath, args: ["--import", resolve("node_modules/tsx/dist/loader.mjs"), scriptProgresso],
+        env: { ERP_PROGRESSO_ENDPOINT: ponte.endpoint, ERP_PROGRESSO_TOKEN: ponte.token }, enabled_tools: ["registrar_resultado"], required: true, tool_timeout_sec: 25,
+        default_tools_approval_mode: "approve" }).flatMap(([chave, valor]) => ["-c", `mcp_servers.progresso.${chave}=${typeof valor === "object" && !Array.isArray(valor)
+          ? `{ ${Object.entries(valor).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")} }` : JSON.stringify(valor)}`]) : [];
       const schemaPath = join(cwd, "schema.json"), saidaPath = join(cwd, "resultado.json");
       await writeFile(schemaPath, JSON.stringify(options.schema), { mode: 0o600, flag: "wx" });
       await writeFile(saidaPath, "", { mode: 0o600, flag: "wx" });
@@ -41,12 +50,12 @@ async function main() {
         args: ["exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--color", "never",
           "--output-schema", schemaPath, "--output-last-message", saidaPath,
           "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", 'forced_login_method="chatgpt"',
-          ...browser.argsCodex, ...["shell_tool", "unified_exec", "apps", "plugins", "memories", "multi_agent", "image_generation"].flatMap(feature => ["-c", `features.${feature}=false`]), "-"],
+          ...browser.argsCodex, ...progresso, ...["shell_tool", "unified_exec", "apps", "plugins", "memories", "multi_agent", "image_generation"].flatMap(feature => ["-c", `features.${feature}=false`]), "-"],
         stdin: options.prompt });
       const arquivo = await stat(saidaPath);
       if (!arquivo.isFile() || !arquivo.size || arquivo.size > 512_000) throw new Error("SAIDA_INVALIDA");
       return JSON.parse(await readFile(saidaPath, "utf8"));
-    } finally { await rm(cwd, { recursive: true, force: true }); }
+    } finally { await ponte?.fechar(); await rm(cwd, { recursive: true, force: true }); }
   };
   while (!parar.signal.aborted && (opcoesConsumidor.maxFasesPorProcesso === null || fasesProcessadas < opcoesConsumidor.maxFasesPorProcesso)) {
     try {
