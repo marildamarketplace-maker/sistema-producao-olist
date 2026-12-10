@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 /** Canal local exclusivo da fase; não expõe credenciais do ERP ao subprocesso MCP. */
-export async function abrirPonteProgresso(registrar: (entrada: unknown) => Promise<{ ok: true }>) {
+export async function abrirPonteProgresso(registrar: (entrada: unknown) => Promise<{ ok: true }>, limiteBytes: 16_384 | 131_072 = 16_384) {
   const token = randomBytes(32).toString("hex");
   const servidor = createServer(async (req, res) => {
     const recebido = Buffer.from(req.headers.authorization ?? "");
@@ -14,7 +14,7 @@ export async function abrirPonteProgresso(registrar: (entrada: unknown) => Promi
       let bytes = 0; const partes: Buffer[] = [];
       for await (const parte of req) {
         const buffer = Buffer.from(parte); bytes += buffer.length;
-        if (bytes > 16_384) throw new Error("LIMITE");
+        if (bytes > limiteBytes) throw new Error("LIMITE");
         partes.push(buffer);
       }
       const resultado = await registrar(JSON.parse(Buffer.concat(partes).toString("utf8")));

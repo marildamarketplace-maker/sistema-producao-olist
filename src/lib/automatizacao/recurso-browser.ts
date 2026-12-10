@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { anunciosHabilitadosV2, checkpointV2Schema, operacaoIncertaV2Schema } from "./protocolo-v2";
 import { checkpointDoFluxoV2 } from "./protocolo-fluxos-v2";
+import { reconciliarOfertas, resumoOfertas } from "./ofertas-anuncio-v2";
 import { intencaoEtapaV2Schema, reconciliarEtapasV2, resumoEtapasV2 } from "./etapas-v2";
 import { notificarFimV2 } from "./notificacao-v2";
 
@@ -75,7 +76,7 @@ export async function trocarModoBrowser(aplicativoId: string, entrada: {
         if (!salvo && execucao.intencaoV2) throw new Error("Intenção sem checkpoint.");
         checkpoint = salvo?.versao === 1 ? checkpointV2Schema.parse({ ...salvo, fase: "PREPARAR", reconciliacaoObrigatoria: true,
           ultimaOperacaoIncerta: execucao.intencaoV2 ? operacaoIncertaV2Schema.parse(execucao.intencaoV2) : salvo.ultimaOperacaoIncerta,
-        }) : salvo ? reconciliarEtapasV2(salvo, execucao.intencaoV2 ? intencaoEtapaV2Schema.parse(execucao.intencaoV2) : null) : null;
+        }) : salvo?.versao === 3 ? reconciliarOfertas(salvo, execucao.intencaoV2) : salvo ? reconciliarEtapasV2(salvo, execucao.intencaoV2 ? intencaoEtapaV2Schema.parse(execucao.intencaoV2) : null) : null;
       } catch { throw new ConflitoAutomatizacao("Checkpoint ou intenção incompatível com o fluxo original. Preserve o progresso e reconcilie antes de liberar o navegador."); }
       if (execucao.intencaoV2) await tx.eventoAutomatizacaoV2.create({ data: {
         aplicativoId, execucaoId: execucao.id, tipo: "INTENCAO_ARQUIVADA_POR_OPERADOR",
@@ -88,7 +89,7 @@ export async function trocarModoBrowser(aplicativoId: string, entrada: {
           fase: "PREPARAR", capacidade: checkpoint.campanha.capacidade, habilitados: anunciosHabilitadosV2(checkpoint).length,
           candidatos: checkpoint.candidatos.length, ultimaEvolucaoEm: checkpoint.ultimaVerificacaoEm,
           ofertaId: checkpoint.campanha.id, pendencia: "Chamadas encerradas; reconciliar o efeito remoto antes de retomar.", revisao: execucao.revisaoCheckpoint,
-        } : checkpoint ? resumoEtapasV2(checkpoint, execucao.revisaoCheckpoint, "Chamadas encerradas; reconciliar o efeito remoto antes de retomar.") : Prisma.DbNull,
+        } : checkpoint?.versao === 3 ? resumoOfertas(checkpoint, execucao.revisaoCheckpoint, "Chamadas encerradas; reconciliar o efeito remoto antes de retomar.") : checkpoint ? resumoEtapasV2(checkpoint, execucao.revisaoCheckpoint, "Chamadas encerradas; reconciliar o efeito remoto antes de retomar.") : Prisma.DbNull,
       } });
       await tx.tentativaAutomatizacao.updateMany({ where: { execucaoId: execucao.id, encerradaEm: null },
         data: { status: "ENCERRAMENTO_CONFIRMADO", encerradaEm: agora, resultado: "Operador confirmou ausência de chamadas ativas; efeito remoto requer reconciliação." } });

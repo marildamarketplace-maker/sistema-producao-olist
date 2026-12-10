@@ -1,3 +1,4 @@
+import { FLUXO_OFERTAS_ANUNCIO, inicialOfertas } from "./ofertas-anuncio-v2";
 import { type Prisma, type PrismaClient } from "@prisma/client";
 import { registrarSolicitacaoManual } from "./solicitacao-manual";
 import { prisma } from "@/lib/prisma";
@@ -89,6 +90,7 @@ export async function iniciarConfiguracaoAtual(
       aplicativoId, rotinaId, tipo: "EXECUTAR_PROMPT", versaoId: versao.id,
       motor: rotina.motor, fluxo: rotina.fluxo, previstoEm: origem.previstoEm,
       geracao: origem.geracao + 1, origemId: origem.id,
+      ...(rotina.fluxo === FLUXO_OFERTAS_ANUNCIO ? { checkpointV2: inicialOfertas(new Date()), iniciadaV2: new Date() } : {}),
     }, select: { id: true, motor: true, fluxo: true } });
     await tx.execucaoAutomatizacao.update({ where: { id: origem.id }, data: { substituidaPorId: nova.id } });
     await registrarSolicitacaoManual(tx, aplicativoId, nova);

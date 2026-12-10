@@ -1,3 +1,4 @@
+import { FLUXO_OFERTAS_ANUNCIO, inicialOfertas } from "@/lib/automatizacao/ofertas-anuncio-v2";
 import { cancelarExecucao } from "@/lib/automatizacao/cancelamento";
 import { registrarSolicitacaoManual } from "@/lib/automatizacao/solicitacao-manual";
 import { conflitoHorarios } from "@/lib/automatizacao/conflito-horarios";
@@ -286,6 +287,7 @@ async function alterar(request: Request, contexto: Contexto) {
             aplicativoId, rotinaId, tipo: "EXECUTAR_PROMPT", versaoId: versao.id,
             previstoEm: new Date(agora % 60_000 === 0 ? agora + 1 : agora),
             motor: rotina.motor, fluxo: rotina.fluxo,
+            ...(rotina.fluxo === FLUXO_OFERTAS_ANUNCIO ? { checkpointV2: inicialOfertas(new Date(agora)), iniciadaV2: new Date(agora) } : {}),
           },
           select: { id: true, motor: true, fluxo: true },
         });

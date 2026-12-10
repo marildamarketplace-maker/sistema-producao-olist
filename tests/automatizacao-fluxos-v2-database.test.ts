@@ -1,3 +1,5 @@
+import { FLUXO_OFERTAS_ANUNCIO, CAPACIDADE_OFERTAS_ANUNCIO, inicialOfertas, alvoOferta, aplicarOferta, resultadoOfertaSchema, checkpointOfertasSchema, type CheckpointOfertas } from "../src/lib/automatizacao/ofertas-anuncio-v2";
+import { consumirOfertaAnuncio } from "../src/lib/automatizacao/worker-ofertas-anuncio";
 import { periodoCalendario } from "../src/lib/automatizacao/preparacao-impulsionamento";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -66,6 +68,7 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
   await memory.exec(await readFile(`prisma/migrations/${migrationFluxos}/migration.sql`, "utf8"));
   assert.deepEqual(await memory.query('SELECT id,motor,fluxo,"versaoId",status,"checkpointV2" FROM automatizacao_execucao WHERE "aplicativoId" = $1 ORDER BY id', [appLegado]), antesMigration);
   await memory.exec(await readFile("prisma/migrations/20261209160000_cancelamento_preparacao_v2/migration.sql", "utf8"));
+  await memory.exec(await readFile("prisma/migrations/20261210150000_ofertas_shopee_por_anuncio/migration.sql", "utf8"));
   const server = new PGLiteSocketServer({ db: memory, path: join(dir, ".s.PGSQL.5432") });
   await Promise.race([server.start(), new Promise<never>((_, reject) => server.addEventListener("error", () => reject(new Error("Socket local indisponível."))))]);
   const db = new PrismaClient({ adapter: new PrismaPg({ host: dir, port: 5432, user: "postgres", database: "postgres", max: 1, options: "-c timezone=UTC" }) });
@@ -85,7 +88,7 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     const habilidade = await db.habilidadeAutomatizacao.create({ data: { aplicativoId, nome: "Habilidade do cenário isolado" }, select: { id: true } });
     const versao = await db.versaoHabilidadeAutomatizacao.create({ data: { aplicativoId, habilidadeId: habilidade.id, numero: 1, markdown: "# Habilidade de teste; não executar no marketplace" }, select: { id: true } });
     await db.recursoBrowserAutomatizacao.create({ data: { aplicativoId, modo: "V2" } });
-    const criar = async (fluxo: string | null, opcoes: { id?: string; cp?: CheckpointEtapasV2 | CheckpointV2; disponivelEm?: Date } = {}) => {
+    const criar = async (fluxo: string | null, opcoes: { id?: string; cp?: CheckpointEtapasV2 | CheckpointV2 | CheckpointOfertas; disponivelEm?: Date } = {}) => {
       const motor = fluxo ? "V2" : "V1";
       const rotina = await db.rotinaAutomatizacao.create({ data: { aplicativoId, habilidadeId: habilidade.id, nome: `Rotina ${fluxo ?? "V1"}`, horarios: [], motor, fluxo }, select: { id: true } });
       return db.execucaoAutomatizacao.create({ data: { id: opcoes.id, aplicativoId, rotinaId: rotina.id, versaoId: versao.id,
@@ -718,4 +721,81 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     assert.equal(resumo.fluxo, "SHOPEE_IMPULSIONAMENTO"); assert.equal(resumo.habilitados, 1); assert.equal(resumo.ofertaId, null);
     assert.equal("campanha" in checkpointEtapasV2Schema.parse(salva.checkpointV2), false);
   });
+  await t.test("ofertas por anúncio persiste recibo antes do executor terminar, replay e conclusão sem auditoria global", async () => {
+    const c = await cenario();
+    const ex = await c.criar(FLUXO_OFERTAS_ANUNCIO);
+    assert.equal((await c.reservar()).trabalho, null, "capacidade antiga não reserva contrato novo");
+    const reserva = await c.reservar([CAPACIDADE_OFERTAS_ANUNCIO]);
+    const w = reserva.trabalho;
+    assert.ok(w && "fluxo" in w && w.fluxo === FLUXO_OFERTAS_ANUNCIO);
+    let opResultado: OperacaoConsumidorV2 | undefined;
+    const resultado = { alvo: alvoOferta(w.checkpoint)!.chave, observadoEm: new Date().toISOString(), situacao: "PERIODOS", motivo: "NENHUM",
+      periodos: [], pagina: 1, paginaConcluida: true, posicao: null, fonteEsgotada: null, candidatos: null, ofertaId: null, anuncioId: null, variantes: null,
+      todasVariantesConferidas: false, statusAgendado: false, listaReconsultada: true, cursorPreparacao: null, submetido: false };
+    const ack = await consumirOfertaAnuncio({ trabalho: w, signal: new AbortController().signal,
+      api: async op => { if (op.acao === "resultado_oferta") opResultado = op; return operarFilaV2(c.escopo, op, db); },
+      executar: async o => {
+        const itemId = "a".repeat(64);
+        o.onEvento({ tipo: "ferramenta_iniciada", ferramenta: "browser_snapshot", itemId });
+        o.onEvento({ tipo: "ferramenta_concluida", ferramenta: "browser_snapshot", itemId });
+        await o.registrarResultado(resultado);
+        const salvo = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+        assert.equal(salvo.status, "EM_EXECUCAO"); assert.equal(salvo.revisaoCheckpoint, 1);
+        assert.equal((await c.enviar(opResultado!)).revisao, 1, "replay idempotente com revisão anterior");
+        assert.ok(opResultado?.acao === "resultado_oferta");
+        await assert.rejects(c.enviar({ ...opResultado, observacao: { ...opResultado.observacao, listaReconsultada: false } }));
+        o.onEvento({ tipo: "turno_concluido" }); return resultado;
+      } });
+    assert.equal(ack?.status, "CONCLUIDA");
+    assert.equal((await db.recursoBrowserAutomatizacao.findUniqueOrThrow({ where: { aplicativoId: c.aplicativoId } })).estado, "LIVRE");
+  });
+
+  await t.test("ofertas mantém orçamento global e não despacha depois de 100 fases ou duas horas", async () => {
+    for (const limite of ["fases", "tempo"]) {
+      const c = await cenario(), ex = await c.criar(FLUXO_OFERTAS_ANUNCIO, { cp: inicialOfertas(new Date()) });
+      await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: limite === "fases" ? { fasesV2: 100 } : { iniciadaV2: new Date(Date.now() - 7_200_001) } });
+      assert.equal((await c.reservar([CAPACIDADE_OFERTAS_ANUNCIO])).trabalho, null);
+      const salvo = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+      assert.equal(salvo.status, "FALHA_FINAL");
+      assert.equal((await db.recursoBrowserAutomatizacao.findUniqueOrThrow({ where: { aplicativoId: c.aplicativoId } })).estado, "LIVRE");
+    }
+  });
+
+  await t.test("ofertas confirma um anúncio, preserva prova na interrupção e não repete submissão", async () => {
+    for (const interromper of [false, true]) {
+      const c = await cenario(), agora = new Date();
+      let cp = inicialOfertas(agora);
+      const observar = (entrada: Record<string, unknown>) => resultadoOfertaSchema.parse({ alvo: alvoOferta(cp)!.chave, observadoEm: new Date().toISOString(), situacao: "PERIODOS", motivo: "NENHUM",
+        periodos: null, pagina: null, paginaConcluida: null, posicao: null, fonteEsgotada: null, candidatos: null, ofertaId: null, anuncioId: null, variantes: null,
+        todasVariantesConferidas: false, statusAgendado: false, listaReconsultada: false, cursorPreparacao: null, submetido: false, ...entrada });
+      const aplicar = (entrada: Record<string, unknown>) => { cp = aplicarOferta(cp, alvoOferta(cp)!, observar(entrada), new Date()).checkpoint; };
+      const variante = { varianteId: "100", sku: "SKU-100", elegivel: true, precoOriginalCentavos: 1000, precoOfertaCentavos: 850, saldoPermitido: 500, estoqueCampanha: 100, habilitada: true, compraSemLimite: true };
+      aplicar({ periodos: [{ inicio: new Date(agora.getTime()+3_600_000).toISOString(), fim: new Date(agora.getTime()+7_200_000).toISOString(), capacidade: 1, ofertaId: null, origem: "VAGA", anunciosExistentes: [] }], pagina: 1, paginaConcluida: true, listaReconsultada: true });
+      aplicar({ situacao: "PREPARADO", candidatos: [{ anuncioId: "10", sku: "SKU", saldoERP: 2, ordemERP: 0, variantes: [variante] }], pagina: 1, posicao: 1, paginaConcluida: false, fonteEsgotada: false });
+      aplicar({ situacao: "CAMPANHA", ofertaId: "900", statusAgendado: true, listaReconsultada: true });
+      const ex = await c.criar(FLUXO_OFERTAS_ANUNCIO, { cp });
+      const w = (await c.reservar([CAPACIDADE_OFERTAS_ANUNCIO])).trabalho;
+      assert.ok(w && "fluxo" in w && w.fluxo === FLUXO_OFERTAS_ANUNCIO);
+      const r = observar({ situacao: "CONFIRMADO", ofertaId: "900", anuncioId: "10", variantes: [variante], todasVariantesConferidas: true, statusAgendado: true, listaReconsultada: true, submetido: true });
+      let intencaoVista = false;
+      const ack = await consumirOfertaAnuncio({ trabalho: w, signal: new AbortController().signal, api: op => operarFilaV2(c.escopo, op, db), executar: async o => {
+        const antes = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+        intencaoVista = !!antes.intencaoV2;
+        for (const ferramenta of ["browser_click", "browser_snapshot"] as const) {
+          const itemId = createHash("sha256").update(ferramenta).digest("hex");
+          o.onEvento({ tipo: "ferramenta_iniciada", ferramenta, itemId });
+          o.onEvento({ tipo: "ferramenta_concluida", ferramenta, itemId });
+        }
+        await o.registrarResultado(r);
+        if (interromper) throw new Error("interrupção simulada");
+        o.onEvento({ tipo: "turno_concluido" }); return r;
+      } });
+      assert.ok(intencaoVista, "intenção deve existir antes da chamada comercial");
+      assert.equal(ack?.status, interromper ? "QUARENTENA" : "CONCLUIDA");
+      const salvo = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+      assert.equal(checkpointOfertasSchema.parse(salvo.checkpointV2).periodos[0].confirmados, 1);
+      assert.equal((await c.reservar([CAPACIDADE_OFERTAS_ANUNCIO])).trabalho, null);
+    }
+  });
+
 });

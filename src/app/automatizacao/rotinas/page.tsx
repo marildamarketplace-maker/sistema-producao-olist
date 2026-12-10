@@ -15,11 +15,13 @@ const nomesFluxos: Record<FluxoRotinaV2, string> = {
   HABILIDADE_ETAPAS: "Habilidade em etapas",
   SHOPEE_IMPULSIONAMENTO: "Impulsionamento gratuito Shopee",
   SHOPEE_OFERTA_RELAMPAGO: "Ofertas relâmpago Shopee",
+  SHOPEE_OFERTA_ANUNCIO: "Ofertas relâmpago Shopee por anúncio",
 };
 const descricoesFluxos: Record<FluxoRotinaV2, string> = {
   HABILIDADE_ETAPAS: "Executa a habilidade selecionada em etapas limitadas, com progresso salvo, verificação e retomada. Os alvos e as ações seguem as instruções dessa habilidade.",
   SHOPEE_IMPULSIONAMENTO: "Seleciona candidatos no ERP, impulsiona gratuitamente na Shopee e confere o cronômetro. Escolha uma habilidade de impulsionamento compatível.",
   SHOPEE_OFERTA_RELAMPAGO: "Prepara candidatos, reconhece a oferta Shopee, preenche em lotes e confere os produtos salvos. Escolha uma habilidade de ofertas relâmpago compatível.",
+  SHOPEE_OFERTA_ANUNCIO: "Somente Shopee: coordena os períodos de hoje até depois de amanhã e salva um anúncio por fase. Até 100 fases ou duas horas; progresso parcial preservado. Exclusivo para novas execuções.",
 };
 type FormRotina = { id: string; revisao: string; nome: string; habilidadeId: string; ativa: boolean; horarios: HorarioRotina[]; motor: Motor; fluxo: Fluxo };
 const vazio: FormRotina = { id: "", revisao: "", nome: "", habilidadeId: "", ativa: false, horarios: [horarioNovo], motor: "V1", fluxo: null };
@@ -140,7 +142,7 @@ function Rotinas() {
           {form.motor === "V2" && <>
             <label className="block text-sm">Fluxo V2<select className="input mt-1 min-h-11 w-full" value={form.fluxo ?? "HABILIDADE_ETAPAS"} aria-describedby="fluxo-v2-descricao" onChange={(evento) => {
               const fluxo = evento.target.value;
-              if (fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO" || fluxo === "SHOPEE_OFERTA_RELAMPAGO") setForm({ ...form, fluxo });
+              if (fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO" || fluxo === "SHOPEE_OFERTA_RELAMPAGO" || fluxo === "SHOPEE_OFERTA_ANUNCIO") setForm({ ...form, fluxo });
             }}>{Object.entries(nomesFluxos).map(([fluxo, nome]) => <option key={fluxo} value={fluxo}>{nome}</option>)}</select></label>
             <p id="fluxo-v2-descricao" className="text-sm text-slate-600">{descricoesFluxos[form.fluxo ?? "HABILIDADE_ETAPAS"]}</p>
           </>}

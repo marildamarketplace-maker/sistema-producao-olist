@@ -63,9 +63,9 @@ window.fetch = async (input, init) => {
       status = endereco.searchParams.get("acao") === "aplicar_atual" ? "SUBSTITUIDA" : "PENDENTE";
       return Response.json({ id: "sucessora", situacao: "CRIADA" });
     }
-    return Response.json({ execucoes: [{ id: "execucao-v2", motor: params.has("v1") ? "V1" : "V2", fluxo: "SHOPEE_OFERTA_RELAMPAGO", protocolo: 2,
+    return Response.json({ execucoes: [{ id: "execucao-v2", motor: params.has("v1") ? "V1" : "V2", fluxo: fluxo ?? "SHOPEE_OFERTA_RELAMPAGO", protocolo: 2,
       status, cancelamentoSolicitadoEm, tipo: "EXECUTAR_PROMPT", previstoEm: "2026-12-04T12:00:00Z", rotina: { nome: rotina.nome }, versao: { numero: 15 },
-      resumoV2: { fase: "PREENCHER", capacidade: 20, habilitados: 8, candidatos: 20, ultimaEvolucaoEm: "2026-12-04T12:05:00Z", ofertaId: "532821110370476", pendencia: "Conferir o resultado remoto antes de continuar.", revisao: 4 },
+      resumoV2: { ...(fluxo === "SHOPEE_OFERTA_ANUNCIO" ? { fluxo, periodosTotal: 2, periodosResolvidos: 1, anunciosConfirmadosTotal: 21, parcial: true, periodos: [{ chave: "periodo", inicio: "2026-12-05T12:00:00Z", fim: "2026-12-05T14:00:00Z", confirmados: 1, capacidade: 20, estado: "PARCIAL", motivo: "Duas leituras sem avanço; confirmações preservadas." }] } : {}), fase: "PREENCHER", capacidade: 20, habilitados: 8, candidatos: 20, ultimaEvolucaoEm: "2026-12-04T12:05:00Z", ofertaId: "532821110370476", pendencia: "Conferir o resultado remoto antes de continuar.", revisao: 4 },
       revisaoCheckpoint: 4, origemId: "origem-com-identificador-extenso-para-validar-a-quebra-no-mobile",
       substituidaPorId: status === "SUBSTITUIDA" ? "sucessora" : null, totalTentativas: tentativas.length,
       tentativas: tentativas.slice(0, 10) }], disparos: [], temMais: false });

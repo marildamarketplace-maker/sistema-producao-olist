@@ -1,4 +1,6 @@
 import { restantePreparacao, MOTIVO_LIMITE_PREPARACAO } from "./preparacao-impulsionamento";
+import { FLUXO_OFERTAS_ANUNCIO } from "./ofertas-anuncio-v2";
+import { reservarOfertaAnuncio, persistirOfertaAnuncio } from "./fila-ofertas-anuncio";
 import { impulsionamentoConcluido, CAPACIDADE_IMPULSIONAMENTO_V2 } from "./etapas-v2";
 import { alvoImpulsionamento, resultadoImpulsionamentoSchema } from "./resultado-impulsionamento";
 import { persistirResultadoImpulsionamento } from "./persistir-resultado-impulsionamento";
@@ -114,8 +116,10 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
       if (!chave) return vazia;
       const ex = await tx.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: chave.id },
         include: { versao: { select: { id: true, numero: true, markdown: true } } } });
+      if (ex.fluxo === FLUXO_OFERTAS_ANUNCIO) return reservarOfertaAnuncio(tx, ex, escopo, op, agora);
       const salvo = ex.checkpointV2 ? checkpointDoFluxoV2(ex.fluxo, ex.checkpointV2)
         : ex.fluxo === "SHOPEE_OFERTA_RELAMPAGO" ? checkpointInicialV2(agora) : checkpointInicialEtapasV2(fluxoEtapasV2Schema.parse(ex.fluxo), agora);
+      if (salvo.versao === 3) throw new ConflitoAutomatizacao("Checkpoint de ofertas fora do fluxo.");
       const cp = salvo.versao === 1 ? { ...salvo, fase: faseExecucaoV2(salvo) } : { ...salvo, fase: faseAtualEtapasV2(salvo) };
       if (cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && cp.fase === "VERIFICAR" &&
         (!cp.impulsionamento.verificacaoFinal || agora.getTime() - new Date(cp.impulsionamento.verificacaoFinal.iniciadaEm).getTime() > 1_200_000)) {
@@ -218,11 +222,13 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
     if (op.acao === "eventos") {
       const total = await tx.eventoAutomatizacaoV2.count({ where: { reserva: op.reserva, tipo: "FERRAMENTA" } });
       const totalExecucao = await tx.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id } });
-      if (total + op.eventos.length > LIMITES_V2.eventosPorFase || totalExecucao + op.eventos.length > 6_000) throw new ConflitoAutomatizacao("Limite de eventos atingido.");
+      if (total + op.eventos.length > LIMITES_V2.eventosPorFase || totalExecucao + op.eventos.length > (ex.fluxo===FLUXO_OFERTAS_ANUNCIO ? LIMITES_V2.maxFases*(LIMITES_V2.eventosPorFase+6) : 6_000)) throw new ConflitoAutomatizacao("Limite de eventos atingido.");
       await tx.eventoAutomatizacaoV2.createMany({ data: op.eventos.map((dados) => ({ aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "FERRAMENTA", dados: json(dados) })) });
       return { ok: true, revisao: ex.revisaoCheckpoint };
     }
-    if (ex.cancelamentoSolicitadoEm && op.acao === "intencao") throw new ConflitoAutomatizacao("Cancelamento solicitado; novas ações estão suspensas.");
+    if (ex.cancelamentoSolicitadoEm && (op.acao === "intencao" || op.acao === "intencao_oferta")) throw new ConflitoAutomatizacao("Cancelamento solicitado; novas ações estão suspensas.");
+    if (ex.fluxo === FLUXO_OFERTAS_ANUNCIO) return persistirOfertaAnuncio({ tx, ex, tentativa, escopo, op, agora });
+    if (op.acao === "resultado_oferta" || op.acao === "intencao_oferta") throw new ConflitoAutomatizacao("Operação restrita ao fluxo de ofertas por anúncio.");
     if (op.acao === "resultado_etapa") return persistirResultadoImpulsionamento({ tx, ex, aplicativoId: escopo.aplicativoId, agora, op });
     if (op.revisaoEsperada !== ex.revisaoCheckpoint) throw new ConflitoAutomatizacao("Checkpoint mudou; reconcilie antes de gravar.");
     if (ex.fluxo !== "SHOPEE_OFERTA_RELAMPAGO") return persistirFaseEtapasV2({ tx, ex, tentativa, escopo, op, agora });

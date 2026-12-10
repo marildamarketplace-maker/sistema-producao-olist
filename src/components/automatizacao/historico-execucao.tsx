@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ResumoV2 } from "@/lib/automatizacao/protocolo-v2";
 import type { ResumoEtapasV2 } from "@/lib/automatizacao/etapas-v2";
+import type { resumoOfertas } from "@/lib/automatizacao/ofertas-anuncio-v2";
 import type { FluxoRotinaV2 } from "@/lib/automatizacao/contrato";
 import { secundario } from "./estilos";
 import { LIMITE_PAGINA_HISTORICO, type VisualizacaoExecucaoHistorico } from "@/lib/automatizacao/historico-navegacao";
@@ -14,7 +15,7 @@ export type ExecucaoHistorico = {
   id: string; status: string; tipo: string; previstoEm: string;
   rotina: { nome: string }; versao: { numero: number };
   motor?: "V1" | "V2"; fluxo?: string | null; protocolo?: number | null;
-  resumoV2?: ResumoV2 | ResumoEtapasHistorico | null; revisaoCheckpoint?: number;
+  resumoV2?: ResumoV2 | ResumoEtapasHistorico | ReturnType<typeof resumoOfertas> | null; revisaoCheckpoint?: number;
   origemId?: string | null; substituidaPorId?: string | null;
   cancelamentoSolicitadoEm?: string | null;
   totalTentativas?: number;
@@ -34,7 +35,7 @@ export type EventosHistorico = {
 
 const fases: Record<string, string> = { PREPARAR: "Preparar candidatos", CRIAR: "Reconhecer ou criar oferta", PREENCHER: "Preencher e habilitar produtos", VERIFICAR: "Conferir o resultado salvo" };
 const fasesEtapas: Record<string, string> = { PREPARAR: "Preparar e reconciliar o trabalho", EXECUTAR: "Executar a etapa autorizada", VERIFICAR: "Conferir o resultado salvo" };
-const nomesFluxos: Record<FluxoRotinaV2, string> = { HABILIDADE_ETAPAS: "Habilidade em etapas", SHOPEE_IMPULSIONAMENTO: "Impulsionamento gratuito Shopee", SHOPEE_OFERTA_RELAMPAGO: "Ofertas relâmpago Shopee" };
+const nomesFluxos: Record<FluxoRotinaV2, string> = { HABILIDADE_ETAPAS: "Habilidade em etapas", SHOPEE_IMPULSIONAMENTO: "Impulsionamento gratuito Shopee", SHOPEE_OFERTA_RELAMPAGO: "Ofertas relâmpago Shopee", SHOPEE_OFERTA_ANUNCIO: "Ofertas relâmpago Shopee por anúncio" };
 const camposEvento = { motivo: "Motivo", fase: "Etapa", revisao: "Revisão", idOperacao: "Operação", tipo: "Tipo", duracaoMs: "Duração (ms)", ferramenta: "Ferramenta" };
 
 export function detalhesEventoPermitidos(dados: unknown): { nome: string; valor: string | number }[] {
@@ -102,7 +103,7 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
   const totalTentativas = item.totalTentativas ?? item.tentativas.length;
   const fluxo = item.resumoV2 && "fluxo" in item.resumoV2 ? item.resumoV2.fluxo : item.fluxo;
   const porEtapas = fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO";
-  const nomeFluxo = fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO" || fluxo === "SHOPEE_OFERTA_RELAMPAGO" ? nomesFluxos[fluxo] : "Ofertas relâmpago Shopee";
+  const nomeFluxo = fluxo === "HABILIDADE_ETAPAS" || fluxo === "SHOPEE_IMPULSIONAMENTO" || fluxo === "SHOPEE_OFERTA_RELAMPAGO" || fluxo === "SHOPEE_OFERTA_ANUNCIO" ? nomesFluxos[fluxo] : "Ofertas relâmpago Shopee";
   return <article className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
     <div className="space-y-4 p-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -128,6 +129,14 @@ export function HistoricoExecucao({ item, podeIntervir, ocupado, onRetentar, onA
       {item.motor === "V2" && <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-4" aria-label="Progresso da execução por etapas">
         {item.resumoV2 ? <>
           <p className="text-sm font-medium">Etapa: {(porEtapas ? fasesEtapas : fases)[item.resumoV2.fase] ?? item.resumoV2.fase}</p>
+          {"periodosTotal" in item.resumoV2 && <div className="space-y-1 text-sm" role="status">
+            <p>Períodos resolvidos: {item.resumoV2.periodosResolvidos} de {item.resumoV2.periodosTotal} · Anúncios confirmados na ocorrência: {item.resumoV2.anunciosConfirmadosTotal}</p>
+            {item.resumoV2.parcial && <p className="text-amber-800">Resultado parcial: confirmações preservadas; consulte os períodos pendentes.</p>}
+            <ul className="space-y-2 break-words">{item.resumoV2.periodos.map(p => <li key={p.chave}>
+              {dataHistorico(p.inicio)} — {dataHistorico(p.fim)} · {p.confirmados}/{p.capacidade} anúncios · {p.estado}
+              {p.motivo && <span className="block">{p.motivo}</span>}
+            </li>)}</ul>
+          </div>}
           {"etapaAtual" in item.resumoV2 && item.resumoV2.etapaAtual && <p className="break-words text-sm">Trabalho atual: {item.resumoV2.etapaAtual}</p>}
           <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
             <div><dt className="text-xs text-slate-500">{fluxo === "HABILIDADE_ETAPAS" ? "Etapas confirmadas" : fluxo === "SHOPEE_IMPULSIONAMENTO" ? "Anúncios impulsionados" : "Anúncios habilitados"}</dt><dd className="mt-1">{item.resumoV2.habilitados} de {item.resumoV2.capacidade}</dd></div>

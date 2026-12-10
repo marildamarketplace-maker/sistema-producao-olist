@@ -1,3 +1,4 @@
+import { FLUXO_OFERTAS_ANUNCIO, inicialOfertas } from "./ofertas-anuncio-v2";
 import { prisma } from "@/lib/prisma";
 import { calcularDisparos, minutoAtual } from "./calendario";
 import { horariosSchema } from "./contrato";
@@ -35,7 +36,8 @@ export async function agendarAutomatizacoes(data = new Date()) {
         if (!bloqueio) {
           await tx.execucaoAutomatizacao.create({
             data: { aplicativoId, rotinaId, previstoEm, versaoId: rotina.habilidade.versoes[0].id,
-              motor: rotina.motor, fluxo: rotina.fluxo },
+              motor: rotina.motor, fluxo: rotina.fluxo,
+              ...(rotina.fluxo === FLUXO_OFERTAS_ANUNCIO ? { checkpointV2: inicialOfertas(data), iniciadaV2: data } : {}) },
           });
         }
         disparos.push({ previstoEm, motivo: bloqueio ? "SOBREPOSICAO" : "ENFILEIRADO" });

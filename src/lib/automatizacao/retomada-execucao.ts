@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { checkpointV2Schema } from "./protocolo-v2";
 import { checkpointDoFluxoV2 } from "./protocolo-fluxos-v2";
 import { reconciliarEtapasV2 } from "./etapas-v2";
+import { reconciliarOfertas } from "./ofertas-anuncio-v2";
 import { ConflitoAutomatizacao, travarAplicativoBrowser } from "./recurso-browser";
 
 export async function retomarExecucao(aplicativoId: string, id: string, aplicarAtual: boolean, db: PrismaClient = prisma) {
@@ -29,7 +30,7 @@ export async function retomarExecucao(aplicativoId: string, id: string, aplicarA
     try {
       const salvo = origem.checkpointV2 ? checkpointDoFluxoV2(origem.fluxo, origem.checkpointV2) : null;
       checkpoint = salvo?.versao === 1 ? checkpointV2Schema.parse({ ...salvo, fase: "PREPARAR", reconciliacaoObrigatoria: true })
-        : salvo ? reconciliarEtapasV2(salvo) : null;
+        : salvo?.versao === 3 ? reconciliarOfertas(salvo) : salvo ? reconciliarEtapasV2(salvo) : null;
     } catch { throw new ConflitoAutomatizacao("O checkpoint não é compatível com o fluxo original. Preserve o progresso e reconcilie antes de retomar."); }
     if (checkpoint?.versao === 1 && checkpoint.campanha.inicio && new Date(checkpoint.campanha.inicio) <= new Date()) throw new ConflitoAutomatizacao("O período ancorado já começou ou terminou; preserve a oferta e aguarde uma nova ocorrência.");
     if (!aplicarAtual) {
@@ -40,7 +41,7 @@ export async function retomarExecucao(aplicativoId: string, id: string, aplicarA
       await tx.execucaoAutomatizacao.update({ where: { id }, data: {
         status: "PENDENTE", disponivelEm: new Date(), tentativa: 0, rodada: { increment: 1 },
         falhasV2: 0, semProgressoV2: 0, preparacaoInicioEm: null, preparacaoFases: 0,
-        ...(origem.motor === "V2" ? { iniciadaV2: null, fasesV2: 0, hashInicioV2: null } : {}),
+        ...(origem.motor === "V2" && checkpoint?.versao !== 3 ? { iniciadaV2: null, fasesV2: 0, hashInicioV2: null } : {}),
         checkpointV2: checkpoint ? { ...checkpoint, fase: "PREPARAR" } : undefined,
       } });
       return { id, situacao: "REENFILEIRADA" };
@@ -55,6 +56,7 @@ export async function retomarExecucao(aplicativoId: string, id: string, aplicarA
       aplicativoId, rotinaId: origem.rotinaId, versaoId: versao.id, tipo: origem.tipo,
       motor: origem.motor, fluxo: origem.fluxo, previstoEm: origem.previstoEm,
       geracao: origem.geracao + 1, origemId: origem.id,
+      ...(checkpoint?.versao===3?{iniciadaV2:origem.iniciadaV2,fasesV2:origem.fasesV2}:{}),
       checkpointV2: checkpoint ? { ...checkpoint, fase: "PREPARAR" } : Prisma.DbNull,
       resumoV2: origem.resumoV2 ?? Prisma.DbNull,
     }, select: { id: true } });

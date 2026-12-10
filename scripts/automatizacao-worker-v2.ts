@@ -7,6 +7,8 @@ import { carregarAmbienteWorkerV2, ErroInicializacaoWorkerV2, prepararWorkerV2 }
 import { renovarEnquantoValida } from "../src/lib/automatizacao/renovacao";
 import { consumirFaseWorkerV2 } from "../src/lib/automatizacao/worker-v2";
 import { consumirFaseEtapasV2 } from "../src/lib/automatizacao/worker-etapas-v2";
+import { consumirOfertaAnuncio } from "../src/lib/automatizacao/worker-ofertas-anuncio";
+import { FLUXO_OFERTAS_ANUNCIO } from "../src/lib/automatizacao/ofertas-anuncio-v2";
 import { CAPACIDADES_CONSUMIDOR_V2, respostaReservaConsumidorV2Schema } from "../src/lib/automatizacao/protocolo-fluxos-v2";
 import { executarCodexCli, type EventoSeguroCodex } from "../src/services/image-analysis/executarCodexCli";
 
@@ -33,13 +35,14 @@ async function main() {
     schema: object; prompt: string; signal: AbortSignal;
     onEvento: (evento: EventoSeguroCodex) => void; prepararDespacho: () => number;
     registrarResultado?: (entrada: unknown) => Promise<{ ok: true }>;
+    tipoProgresso?: "OFERTA";
   }) => {
     const cwd = await mkdtemp(join(tmpdir(), "erp-automatizacao-v2-"));
     let ponte: Awaited<ReturnType<typeof abrirPonteProgresso>> | undefined;
     try {
-      ponte = options.registrarResultado ? await abrirPonteProgresso(options.registrarResultado) : undefined;
+      ponte = options.registrarResultado ? await abrirPonteProgresso(options.registrarResultado, options.tipoProgresso === "OFERTA" ? 131_072 : 16_384) : undefined;
       const progresso = ponte ? Object.entries({ command: process.execPath, args: ["--import", resolve("node_modules/tsx/dist/loader.mjs"), scriptProgresso],
-        env: { ERP_PROGRESSO_ENDPOINT: ponte.endpoint, ERP_PROGRESSO_TOKEN: ponte.token }, enabled_tools: ["registrar_resultado"], required: true, tool_timeout_sec: 25,
+        env: { ERP_PROGRESSO_ENDPOINT: ponte.endpoint, ERP_PROGRESSO_TOKEN: ponte.token, ERP_PROGRESSO_TIPO: options.tipoProgresso ?? "IMPULSIONAMENTO" }, enabled_tools: ["registrar_resultado"], required: true, tool_timeout_sec: 25,
         default_tools_approval_mode: "approve" }).flatMap(([chave, valor]) => ["-c", `mcp_servers.progresso.${chave}=${typeof valor === "object" && !Array.isArray(valor)
           ? `{ ${Object.entries(valor).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")} }` : JSON.stringify(valor)}`]) : [];
       const schemaPath = join(cwd, "schema.json"), saidaPath = join(cwd, "resultado.json");
@@ -84,7 +87,7 @@ async function main() {
       try {
         const fluxo = "fluxo" in trabalho ? trabalho.fluxo : "SHOPEE_OFERTA_RELAMPAGO";
         console.info(JSON.stringify({ etapa: "V2_INICIANDO_FASE", fluxo, fase: trabalho.checkpoint.fase, revisao: trabalho.revisao, workerBuild, cli, protocolo: 2 }));
-        const resultado = "fluxo" in trabalho
+        const resultado = "fluxo" in trabalho && trabalho.fluxo === FLUXO_OFERTAS_ANUNCIO ? await consumirOfertaAnuncio({trabalho,api,signal,executar}) : "fluxo" in trabalho
           ? await consumirFaseEtapasV2({ trabalho, api, signal, executar })
           : await consumirFaseWorkerV2({ trabalho, api, signal, executar, tamanhoLote: opcoesConsumidor.tamanhoLote });
         console.info(JSON.stringify({ etapa: "V2_FASE_REGISTRADA", fluxo, fase: trabalho.checkpoint.fase, desfecho: resultado?.desfecho ?? "INTERROMPIDA" }));

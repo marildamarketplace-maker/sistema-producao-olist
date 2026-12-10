@@ -306,3 +306,16 @@ test("cancelamento V2 por teclado funciona em desktop/mobile e mantém pedido se
   await ate(() => avaliar<boolean>('document.body.textContent.includes("Motor")'), "Histórico não carregou");
   assert.equal(await avaliar(`!!(${botaoCancelar})`), false);
 });
+
+
+test("ofertas por anúncio mostra períodos e resultado parcial em desktop e mobile nos dois temas", { skip: !chrome, timeout: 90000 }, async t => {
+  const { cdp, url } = await abrirChromeLocal(t, "tests/fixtures/automatizacao-v2-browser.tsx", [dependencias]);
+  for (const largura of [360, 1280]) for (const tema of ["light", "dark"]) {
+    await cdp.pedir("Emulation.setDeviceMetricsOverride", { width: largura, height: 900, deviceScaleFactor: 1, mobile: largura < 768 });
+    await cdp.pedir("Page.navigate", { url: `${url}?tela=historico&fluxo=SHOPEE_OFERTA_ANUNCIO&tema=${tema}` });
+    await ate(() => cdp.avaliar<boolean>('document.body.textContent.includes("Períodos resolvidos: 1 de 2")'), "Resumo de períodos ausente");
+    assert.equal(await cdp.avaliar('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.equal(await cdp.avaliar('document.body.textContent.includes("Anúncios confirmados na ocorrência: 21")'), true);
+    assert.equal(await cdp.avaliar('document.body.textContent.includes("Duas leituras sem avanço")'), true);
+  }
+});

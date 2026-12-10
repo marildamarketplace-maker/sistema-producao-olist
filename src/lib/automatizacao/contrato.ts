@@ -21,7 +21,7 @@ export const habilidadeSchema = z.object({
   markdown: z.string().min(1).max(32_000).refine((texto) => texto.trim().length > 0 && !texto.includes("\0")),
 });
 
-export const fluxosRotinaV2 = ["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO", "SHOPEE_OFERTA_RELAMPAGO"] as const;
+export const fluxosRotinaV2 = ["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO", "SHOPEE_OFERTA_RELAMPAGO", "SHOPEE_OFERTA_ANUNCIO"] as const;
 export const fluxoRotinaV2Schema = z.enum(fluxosRotinaV2);
 export type FluxoRotinaV2 = z.infer<typeof fluxoRotinaV2Schema>;
 

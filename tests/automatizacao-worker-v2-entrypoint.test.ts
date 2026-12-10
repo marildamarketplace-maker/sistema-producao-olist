@@ -1,3 +1,4 @@
+import { inicialOfertas, alvoOferta } from "../src/lib/automatizacao/ofertas-anuncio-v2";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -27,7 +28,7 @@ type EventoFixture = {
 
 async function fixture(t: TestContext, opcoes: {
   modo?: "V1" | "V2"; semToken?: boolean;
-  executarFluxo?: "SHOPEE_OFERTA_RELAMPAGO" | "HABILIDADE_ETAPAS" | "SHOPEE_IMPULSIONAMENTO";
+  executarFluxo?: "SHOPEE_OFERTA_ANUNCIO" | "SHOPEE_OFERTA_RELAMPAGO" | "HABILIDADE_ETAPAS" | "SHOPEE_IMPULSIONAMENTO";
   vaziasAntes?: number;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "worker-v2-entrypoint-"));
@@ -52,6 +53,7 @@ async function fixture(t: TestContext, opcoes: {
   const versoes = { ...legado.versoes, workerBuild: "build-fixture", cli: "0.123.0" };
   const work: TrabalhoConsumidorV2 | null = !opcoes.executarFluxo ? null : opcoes.executarFluxo === "SHOPEE_OFERTA_RELAMPAGO"
     ? { ...legado, versoes }
+    : opcoes.executarFluxo === "SHOPEE_OFERTA_ANUNCIO" ? { ...legado, fluxo: opcoes.executarFluxo, versoes, checkpoint: inicialOfertas(new Date()), alvoOferta: alvoOferta(inicialOfertas(new Date()))! }
     : { ...legado, fluxo: opcoes.executarFluxo, versoes, checkpoint: checkpointInicialEtapasV2(opcoes.executarFluxo, new Date()) };
   const saida = work ? { desfecho: "CONTINUAR", checkpoint: work.checkpoint, resultado: "Fase da fixture registrada",
     resumoWhatsapp: "Rotina: fase da fixture", evidencia: null, formularioSalvo: true } : null;
@@ -186,7 +188,7 @@ test("entrypoint sem token encerra antes de CLI, API e MCP com mensagem sanitiza
 });
 
 test("entrypoint anuncia capacidades e despacha ofertas legadas, habilidade genérica e impulsionamento", { timeout: 30_000 }, async t => {
-  for (const executarFluxo of ["SHOPEE_OFERTA_RELAMPAGO", "HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO"] as const) await t.test(executarFluxo, async sub => {
+  for (const executarFluxo of ["SHOPEE_OFERTA_RELAMPAGO", "HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO", "SHOPEE_OFERTA_ANUNCIO"] as const) await t.test(executarFluxo, async sub => {
     const f = await fixture(sub, { executarFluxo }), r = f.executar();
     assert.equal(r.error, undefined); assert.equal(r.status, 0, r.stderr + r.stdout);
     verificarLogsPublicos(r.stdout + r.stderr);
@@ -194,19 +196,22 @@ test("entrypoint anuncia capacidades e despacha ofertas legadas, habilidade gen�
     const claims = requests.filter(e => e.tipo === "api" && e.acao === "reservar");
     assert.equal(claims.length, 1); assert.deepEqual(claims[0].capacidades, [...CAPACIDADES_CONSUMIDOR_V2]);
     assert.equal(requests.filter(e => e.tipo === "api" && e.acao === "finalizar").at(-1)?.versaoCheckpoint,
-      executarFluxo === "SHOPEE_OFERTA_RELAMPAGO" ? 1 : 2);
+      executarFluxo === "SHOPEE_OFERTA_RELAMPAGO" ? 1 : executarFluxo === "SHOPEE_OFERTA_ANUNCIO" ? undefined : 2);
     const cli = await f.lerCli();
     assert.deepEqual(cli.slice(0, 3), [["--version"], ["exec", "--help"], ["login", "status"]]);
     assert.equal(cli.length, 4); assert.equal(cli[3][0], "exec");
     assert.ok(cli[3].includes("--ignore-user-config")); assert.ok(cli[3].includes("--ephemeral"));
     const logs = r.stdout.trim().split("\n").map(linha => JSON.parse(linha));
     assert.equal(logs.find(e => e.etapa === "V2_INICIANDO_FASE")?.fluxo, executarFluxo);
-    assert.equal(logs.at(-1)?.etapa, "V2_FASE_REGISTRADA"); assert.equal(logs.at(-1)?.desfecho, "CONTINUAR");
+    assert.equal(logs.at(-1)?.etapa, "V2_FASE_REGISTRADA"); assert.equal(logs.at(-1)?.desfecho, executarFluxo === "SHOPEE_OFERTA_ANUNCIO" ? "AGUARDANDO_RETRY" : "CONTINUAR");
     const prompt = await f.lerPrompt();
     if (executarFluxo === "SHOPEE_OFERTA_RELAMPAGO") assert.match(prompt, /calendário.*mês-fonte/);
     else if (executarFluxo === "SHOPEE_IMPULSIONAMENTO") {
       assert.match(prompt, /Mais → Impulsionar Agora/); assert.match(prompt, /calendario\/divulgacao/); assert.match(prompt, /fonte.calendario/);
       assert.doesNotMatch(prompt, /Aplique exatamente 15%/);
+    } else if (executarFluxo === "SHOPEE_OFERTA_ANUNCIO") {
+      assert.match(prompt, /SOMENTE Shopee meuryshop/); assert.match(prompt, /progresso.registrar_resultado/);
+      assert.match(cli[3].join(" "), /ERP_PROGRESSO_TIPO/);
     } else {
       assert.match(prompt, /Fluxo: HABILIDADE_ETAPAS/);
       assert.doesNotMatch(prompt, /Somente Shopee, loja|Aplique exatamente 15%/);
