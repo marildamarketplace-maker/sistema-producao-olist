@@ -9,9 +9,39 @@ import {
 import { checkpointV2Schema, LIMITES_V2 } from "../src/lib/automatizacao/protocolo-v2";
 import { tamanhoCheckpointJsonbV2 } from "../src/lib/automatizacao/tamanho-checkpoint-v2";
 import { checkpointTesteV2 } from "./helpers/automatizacao-v2";
+import { proximaConferenciaFinal } from "../src/lib/automatizacao/etapas-v2";
+import { fluxosSuportadosV2 } from "../src/lib/automatizacao/protocolo-fluxos-v2";
 
 const agora = new Date("2026-12-08T12:00:00Z"), iso = agora.toISOString();
 const antiga = new Date(agora.getTime() - 600_000).toISOString();
+
+test("conferência final acumula um anúncio por fase e não exige reler o primeiro após cinco minutos", () => {
+  const cp = boost();
+  cp.fase = "VERIFICAR"; cp.impulsionamento.limite = 2;
+  cp.plano = ["12345", "67890"].map((id, i) => ({ ...etapa(`mutacao-${i}`, id), estado: "CONFIRMADA", evidencia: "Cronômetro observado", confirmadoEm: iso }));
+  cp.impulsionamento.candidatos = ["12345", "67890"].map((anuncioId, i) => ({ sku: `sku-${i}`, estampa: `${100+i}`, saldoERP: 10-i, ordemERP: i,
+    anuncioId, estado: "CONFIRMADO", motivo: null, verificadoEm: iso, cronometroSegundos: 14_000 }));
+  cp.impulsionamento.verificacaoFinal = { iniciadaEm: iso, anuncios: [] };
+  const primeira = structuredClone(cp), t1 = new Date(agora.getTime()+60_000);
+  primeira.impulsionamento.verificacaoFinal!.anuncios.push({ anuncioId: "12345", verificadoEm: t1.toISOString(), cronometroSegundos: 13_900 });
+  primeira.ultimaVerificacaoEm = t1.toISOString();
+  validarTransicaoEtapasV2(cp, primeira, t1);
+  assert.notEqual(hashProgressoEtapasV2(cp), hashProgressoEtapasV2(primeira));
+  assert.equal(proximaConferenciaFinal(primeira)?.anuncioId, "67890");
+  assert.throws(() => validarConclusaoEtapasV2(resposta(primeira), t1));
+  const ultima = structuredClone(primeira), t2 = new Date(agora.getTime()+720_000);
+  ultima.impulsionamento.verificacaoFinal!.anuncios.push({ anuncioId: "67890", verificadoEm: t2.toISOString(), cronometroSegundos: 13_000 });
+  ultima.ultimaVerificacaoEm = t2.toISOString();
+  validarTransicaoEtapasV2(primeira, ultima, t2);
+  validarConclusaoEtapasV2(resposta(ultima), t2);
+  assert.deepEqual(ultima.impulsionamento.candidatos, cp.impulsionamento.candidatos);
+  assert.throws(() => validarTransicaoEtapasV2(cp, ultima, t2), /um anúncio/);
+  const repetida = structuredClone(ultima);
+  repetida.impulsionamento.verificacaoFinal!.anuncios[0].verificadoEm = t2.toISOString();
+  assert.throws(() => validarTransicaoEtapasV2(ultima, repetida, t2), /preservar leituras/);
+  assert.throws(() => validarConclusaoEtapasV2(resposta(ultima), new Date(agora.getTime()+1_300_000)));
+  assert.deepEqual(fluxosSuportadosV2(["impulsionamento-shopee.etapas.v2"]), []);
+});
 function etapa(id = "etapa-1", alvo = "12345"): EtapaPlanoV2 {
   return { id, alvo, descricao: "Executar somente a ação autorizada neste alvo", tipo: "MUTACAO", obrigatoria: true,
     estado: "PENDENTE", motivo: null, evidencia: null, confirmadoEm: null };

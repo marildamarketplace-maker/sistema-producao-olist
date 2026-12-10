@@ -21,7 +21,7 @@ serializa o pedido com reserva, intenção e finalização.
   o estado remoto.
 
 As capacidades do consumidor passam a `ofertas-shopee.etapas.v2`,
-`habilidade.etapas.v2` e `impulsionamento-shopee.etapas.v2` (o protocolo permanece 2).
+`habilidade.etapas.v2` e `impulsionamento-shopee.etapas.v3` (o protocolo permanece 2).
 Consumidores antigos falham na negociação e não reservam trabalho após publicar
 esta API. Publicar aplicação e worker compatíveis com as rotinas pausadas.
 
@@ -72,6 +72,25 @@ ambíguo, referência desatualizada ou elemento indisponível. Mensagens, argume
 conteúdo da página, valores inválidos e credenciais não entram no histórico.
 Esses diagnósticos exigem o consumidor atualizado; não afrouxam a quarentena nem
 comprovam que uma ação remota terminou.
+
+## Conferência final por anúncio
+
+O servidor inicia `impulsionamento.verificacaoFinal` ao reservar VERIFICAR e ancora
+o instante inicial. Cada fase consulta somente o próximo anúncio confirmado ainda
+sem leitura final. Acrescenta um registro com ID, data e cronômetro observado;
+as leituras anteriores e os impulsionamentos confirmados não podem ser apagados ou
+reescritos. Cada ID novo conta como avanço; atualizar somente datas não conta.
+Snapshot remoto continua obrigatório, e esta fase não permite novas intenções.
+
+O conjunto deve terminar em até vinte minutos, com todos os cronômetros ainda
+ativos, sem exigir releitura simultânea em cinco minutos. Se a janela vencer, o
+servidor inicia outra rodada de conferência, preservando os impulsionamentos. Um
+timeout conserva o progresso aceito; a retomada de um lote completo não volta ao
+ERP nem impulsiona de novo, apenas reconcilia por leitura e continua VERIFICAR.
+Enquanto houver chamada incerta, a quarentena continua exigindo prova de término.
+
+O consumidor precisa anunciar `impulsionamento-shopee.etapas.v3` antes de receber
+o novo checkpoint; consumidores antigos falham na negociação antes de reservar.
 
 Erros de contrato incluem até dez caminhos internos (por exemplo,
 `checkpoint.plano.[2].evidencia`) e códigos Zod como `too_big`. Nomes de propriedades

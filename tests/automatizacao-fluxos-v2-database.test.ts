@@ -112,6 +112,28 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
   }
 
   const { cancelarExecucao } = await import("../src/lib/automatizacao/cancelamento");
+  await t.test("verificação final persiste leitura entre reservas e conclui sem novas intenções", async () => {
+    const c = await cenario(), now = new Date().toISOString();
+    const cp = checkpointEtapasV2Schema.parse({ ...checkpointInicialEtapasV2("SHOPEE_IMPULSIONAMENTO", new Date()), fase: "VERIFICAR",
+      objetivo: "Impulsionar dois anúncios", criteriosConclusao: ["Cronômetros ativos"], reconciliacaoObrigatoria: false, ultimaVerificacaoEm: now,
+      plano: ["12345", "67890"].map((id, i) => ({ ...etapa("MUTACAO"), id: `acao-${i}`, alvo: id, estado: "CONFIRMADA", evidencia: "Cronômetro observado", confirmadoEm: now })),
+      impulsionamento: { limite: 2, fonte: { pagina: 1, paginasLidas: [], coberturaCompleta: false, esgotada: false }, vagasEsgotadas: false, vagasVerificadasEm: null,
+        candidatos: ["12345", "67890"].map((anuncioId, i) => ({ sku: `sku-${i}`, estampa: `${100+i}`, saldoERP: 10-i, ordemERP: i, anuncioId, estado: "CONFIRMADO", motivo: null, cronometroSegundos: 14_000, verificadoEm: now })) } });
+    const ex = await c.criar("SHOPEE_IMPULSIONAMENTO", { cp });
+    for (const [i, anuncioId] of ["12345", "67890"].entries()) {
+      await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: new Date(0) } });
+      const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+      assert.equal(w.checkpoint.impulsionamento?.verificacaoFinal?.anuncios.length, i);
+      await c.observar(w);
+      const proximo = structuredClone(w.checkpoint), leitura = new Date().toISOString();
+      assert.ok(proximo.impulsionamento?.verificacaoFinal);
+      proximo.impulsionamento.verificacaoFinal.anuncios.push({ anuncioId, verificadoEm: leitura, cronometroSegundos: 13_900 });
+      proximo.ultimaVerificacaoEm = leitura;
+      await c.finalizar(w, proximo, i === 0 ? "CONTINUAR" : "SUCESSO");
+    }
+    assert.equal((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } })).status, "CONCLUIDA");
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "INTENCAO" } }), 0);
+  });
   await t.test("teste manual dispensa intervalo apenas na execução autorizada e mantém evento idempotente", async () => {
     const { registrarSolicitacaoManual, SOLICITACAO_MANUAL_IMEDIATA } = await import("../src/lib/automatizacao/solicitacao-manual");
     const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO");
@@ -561,7 +583,12 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     const verificar = trabalhoEtapasV2Schema.parse((await f.reservar()).trabalho);
     assert.equal(verificar.checkpoint.fase, "VERIFICAR");
     await f.observar(verificar);
-    assert.equal((await f.finalizar(verificar, { ...verificar.checkpoint, ultimaVerificacaoEm: new Date().toISOString() }, "SUCESSO")).status, "CONCLUIDA");
+    await assert.rejects(f.finalizar(verificar, { ...verificar.checkpoint, ultimaVerificacaoEm: new Date().toISOString() }, "SUCESSO"), /conclusão exige/);
+    const final = structuredClone(verificar.checkpoint), lidaEm = new Date().toISOString();
+    assert.ok(final.impulsionamento?.verificacaoFinal);
+    final.impulsionamento.verificacaoFinal.anuncios.push({ anuncioId: "12345", verificadoEm: lidaEm, cronometroSegundos: 14_300 });
+    final.ultimaVerificacaoEm = lidaEm;
+    assert.equal((await f.finalizar(verificar, final, "SUCESSO")).status, "CONCLUIDA");
     const salva = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
     const resumo = salva.resumoV2;
     assert.ok(resumo && typeof resumo === "object" && !Array.isArray(resumo));

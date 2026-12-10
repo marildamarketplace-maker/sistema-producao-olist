@@ -114,6 +114,10 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
       const salvo = ex.checkpointV2 ? checkpointDoFluxoV2(ex.fluxo, ex.checkpointV2)
         : ex.fluxo === "SHOPEE_OFERTA_RELAMPAGO" ? checkpointInicialV2(agora) : checkpointInicialEtapasV2(fluxoEtapasV2Schema.parse(ex.fluxo), agora);
       const cp = salvo.versao === 1 ? { ...salvo, fase: faseExecucaoV2(salvo) } : { ...salvo, fase: faseAtualEtapasV2(salvo) };
+      if (cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && cp.fase === "VERIFICAR" &&
+        (!cp.impulsionamento.verificacaoFinal || agora.getTime() - new Date(cp.impulsionamento.verificacaoFinal.iniciadaEm).getTime() > 1_200_000)) {
+        cp.impulsionamento.verificacaoFinal = { iniciadaEm: agora.toISOString(), anuncios: [] };
+      }
       const resumir = (pendencia: string | null = null) => cp.versao === 1 ? resumoCheckpointV2(cp, ex.revisaoCheckpoint, pendencia) : resumoEtapasV2(cp, ex.revisaoCheckpoint, pendencia);
       if (!ex.fasesV2) await limparEventosV2(escopo.aplicativoId, tx);
       if (ex.intencaoV2) {

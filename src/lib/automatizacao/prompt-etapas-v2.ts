@@ -1,5 +1,5 @@
 import { LIMITES_V2 } from "./protocolo-v2";
-import { etapaPendenteV2, faseAtualEtapasV2 } from "./etapas-v2";
+import { etapaPendenteV2, faseAtualEtapasV2, proximaConferenciaFinal } from "./etapas-v2";
 import type { TrabalhoEtapasV2 } from "./protocolo-fluxos-v2";
 
 const fases = {
@@ -45,7 +45,8 @@ não apague o histórico nem invente confirmação.`,
 const impulsionamento = `REGRAS DO FLUXO SHOPEE_IMPULSIONAMENTO:
 Atue somente na loja meuryshop da Shopee e no ERP Meuryshop como fonte de seleção.
 Em cada nova execução, calcule MES_ATUAL pela data atual em America/Sao_Paulo (1 a 12).
-Na preparação inicial ou quando a fonte estiver vencida, abra ou recarregue a página,
+Na preparação inicial ou quando a fonte estiver vencida, se ainda houver ações de
+impulsionamento pendentes, abra ou recarregue a página,
 mesmo se a aba já estiver aberta na URL correta:
 https://sistema.meuryshop.com.br/controle-midia/calendario/divulgacao?mes={MES_ATUAL}&etapa=divulgar&ordem=estoque_desc
 Substitua o marcador antes de navegar; confirme mês, etapa Divulgar, Maior estoque e
@@ -109,8 +110,9 @@ export function promptEtapasV2(trabalho: TrabalhoEtapasV2) {
   const fase = faseAtualEtapasV2(trabalho.checkpoint);
   const etapa = fase === "EXECUTAR" ? etapaPendenteV2(trabalho.checkpoint) : undefined;
   const cp = trabalho.checkpoint;
+  const loteConfirmado = cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && cp.impulsionamento.candidatos.filter(c => c.estado === "CONFIRMADO").length >= cp.impulsionamento.limite;
   const retomarVinculos = fase === "PREPARAR" && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" &&
-    cp.impulsionamento.fonte.calendario !== null && cp.impulsionamento.candidatos.some(c => c.anuncioId !== null);
+    !loteConfirmado && cp.impulsionamento.fonte.calendario !== null && cp.impulsionamento.candidatos.some(c => c.anuncioId !== null);
   return `Você executa UMA fase de uma rotina V2 com checkpoint, protocolo 2.
 Fluxo: ${trabalho.fluxo}. Fase autorizada: ${fase}.
 Execute a habilidade versionada no fim deste prompt como objetivo da rotina, dividida
@@ -136,6 +138,27 @@ remotos por seus identificadores estáveis. Efeito incerto exige reconciliação
 de nova submissão. Não remova etapas ou evidências confirmadas para reiniciar do zero.
 
 ${fases[fase]}
+
+${fase === "PREPARAR" && loteConfirmado && !cp.ultimaOperacaoIncerta ? `LOTE JÁ IMPULSIONADO: não repita ações nem reabra o ERP para selecionar produtos.
+Após snapshot remoto para reconciliar o estado salvo, preserve todas as confirmações
+e verificacaoFinal e retorne CONTINUAR para VERIFICAR com reconciliacaoObrigatoria=false.
+A próxima chamada fará somente a próxima conferência final pendente por ID.` : ""}
+
+${fase === "VERIFICAR" && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" ? `CONFERÊNCIA FINAL INCREMENTAL, SOMENTE LEITURA:
+Alvo único desta chamada: ${JSON.stringify(proximaConferenciaFinal(cp) ?? null)}.
+Não atualize o ERP, não colete candidatos e não impulsione novamente. Preserve todas
+as mutações e confirmações. Abra somente o anúncio do alvo por ID, reabra Mais e leia
+o cronômetro com browser_snapshot. Acrescente UMA leitura em verificacaoFinal.anuncios
+com anuncioId, verificadoEm e cronometroSegundos realmente observados; preserve
+iniciadaEm do servidor e todas as leituras salvas. Atualize ultimaVerificacaoEm.
+Não reconfira outros anúncios nesta chamada. Se faltarem anúncios confirmados na
+lista verificacaoFinal.anuncios, retorne CONTINUAR na fase VERIFICAR. Só retorne
+SUCESSO após todos os anúncios confirmados terem uma leitura final registrada.
+Se o alvo for null, faça apenas snapshot final e confira o conjunto salvo.
+Timeout de clique não prova conclusão: reinspecione uma vez e, se não puder ler o
+cronômetro, retorne FALHA_RECUPERAVEL com checkpoint preservado. Não tente uma nova
+submissão. A conferência pode durar até vinte minutos no total, com cronômetros
+ainda ativos; não é necessário ler todos novamente nos mesmos cinco minutos.` : ""}
 
 ${fase === "EXECUTAR" && !etapa ? "NENHUMA ETAPA ESTÁ AUTORIZADA PARA AÇÃO: ETAPA AUTORIZADA é null. Não execute mutações nem crie novas etapas nesta chamada. Confira por leitura que o plano não tem etapa pendente, use browser_snapshot e retorne somente CONTINUAR com fase VERIFICAR. A próxima fase fará a conferência final; não declare SUCESSO nem SEM_TRABALHO agora." : ""}
 

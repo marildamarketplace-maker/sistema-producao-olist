@@ -5,7 +5,7 @@ import { LIMITES_V2, desfechoV2Schema } from "./protocolo-v2";
 import { tamanhoCheckpointJsonbV2 } from "./tamanho-checkpoint-v2";
 
 export const CAPACIDADE_ETAPAS_V2 = "habilidade.etapas.v2" as const;
-export const CAPACIDADE_IMPULSIONAMENTO_V2 = "impulsionamento-shopee.etapas.v2" as const;
+export const CAPACIDADE_IMPULSIONAMENTO_V2 = "impulsionamento-shopee.etapas.v3" as const;
 export const fluxoEtapasV2Schema = z.enum(["HABILIDADE_ETAPAS", "SHOPEE_IMPULSIONAMENTO"]);
 export type FluxoEtapasV2 = z.infer<typeof fluxoEtapasV2Schema>;
 export const faseEtapasV2Schema = z.enum(["PREPARAR", "EXECUTAR", "VERIFICAR"]);
@@ -49,6 +49,9 @@ const fonteSchema = z.object({
 export const impulsionamentoV2Schema = z.object({
   limite: z.number().int().min(1).max(4), fonte: fonteSchema, candidatos: z.array(candidatoImpulsionamentoV2Schema).max(100),
   vagasEsgotadas: z.boolean(), vagasVerificadasEm: instante.nullable(),
+  verificacaoFinal: z.object({ iniciadaEm: instante, anuncios: z.array(z.object({
+    anuncioId: idRemoto, verificadoEm: instante, cronometroSegundos: z.number().int().min(1).max(14_400),
+  }).strict()).max(4) }).strict().nullable().default(null),
 }).strict();
 
 const base = {
@@ -84,6 +87,8 @@ export const checkpointEtapasV2Schema = checkpointBaseSchema.superRefine((v, ctx
   if (v.ultimaOperacaoIncerta && (v.ultimaOperacaoIncerta.recurso.fluxo !== v.fluxo || !v.plano.some(e => e.id === v.ultimaOperacaoIncerta?.recurso.etapaId && e.alvo === v.ultimaOperacaoIncerta.recurso.chaveAlvo))) erro("Operação incerta fora do plano ancorado.");
   if (v.fluxo === "SHOPEE_IMPULSIONAMENTO") {
     const b = v.impulsionamento;
+    const leituras = b.verificacaoFinal?.anuncios ?? [];
+    if (new Set(leituras.map(l => l.anuncioId)).size !== leituras.length || leituras.some(l => !b.candidatos.some(c => c.estado === "CONFIRMADO" && c.anuncioId === l.anuncioId) || new Date(l.verificadoEm) < new Date(b.verificacaoFinal!.iniciadaEm))) erro("Conferência final contém anúncio duplicado, não confirmado ou leitura anterior à âncora.");
     if (new Set(b.candidatos.map(c => c.sku)).size !== b.candidatos.length || new Set(b.candidatos.map(c => c.ordemERP)).size !== b.candidatos.length) erro("Candidatos ou posições do ERP duplicados.");
     const ids = b.candidatos.flatMap(c => c.anuncioId ? [c.anuncioId] : []);
     if (new Set(ids).size !== ids.length) erro("Deduplicar candidatos pelo ID do anúncio.");
@@ -179,6 +184,14 @@ export function validarTransicaoEtapasV2(anterior: CheckpointEtapasV2, proximo: 
   if (anterior.ultimaVerificacaoEm && proximo.ultimaVerificacaoEm && new Date(proximo.ultimaVerificacaoEm) < new Date(anterior.ultimaVerificacaoEm)) throw new Error("A última verificação remota não pode regredir.");
   if (anterior.fluxo === "SHOPEE_IMPULSIONAMENTO" && proximo.fluxo === "SHOPEE_IMPULSIONAMENTO") {
     const a = anterior.impulsionamento, p = proximo.impulsionamento;
+    if (a.verificacaoFinal?.iniciadaEm !== p.verificacaoFinal?.iniciadaEm) throw new Error("A âncora da conferência final pertence ao servidor.");
+    if (a.verificacaoFinal && p.verificacaoFinal) {
+      if (faseAtualEtapasV2(anterior) === "VERIFICAR" && (JSON.stringify(a.candidatos) !== JSON.stringify(p.candidatos) || JSON.stringify(anterior.plano) !== JSON.stringify(proximo.plano))) throw new Error("Conferência final não altera candidatos nem ações já confirmadas.");
+      const anteriores = a.verificacaoFinal.anuncios, atuais = p.verificacaoFinal.anuncios;
+      if (anteriores.some((v, i) => JSON.stringify(v) !== JSON.stringify(atuais[i])) || atuais.length < anteriores.length || atuais.length > anteriores.length + 1) throw new Error("Conferência final deve preservar leituras e avançar um anúncio por fase.");
+      const nova = atuais[anteriores.length];
+      if (nova && (faseAtualEtapasV2(anterior) !== "VERIFICAR" || nova.anuncioId !== proximaConferenciaFinal(anterior)?.anuncioId || !recente(nova.verificadoEm, agora) || new Date(nova.verificadoEm) < new Date(a.verificacaoFinal.iniciadaEm))) throw new Error("Conferência fora do anúncio autorizado ou sem leitura atual.");
+    }
     const mudouPeriodo = JSON.stringify(a.fonte.calendario && [a.fonte.calendario.ano, a.fonte.calendario.mes]) !== JSON.stringify(p.fonte.calendario && [p.fonte.calendario.ano, p.fonte.calendario.mes]);
     if (p.fonte.calendario && JSON.stringify(p.fonte.calendario) !== JSON.stringify(a.fonte.calendario) &&
       (faseAtualEtapasV2(anterior) !== "PREPARAR" || !fonteAtual(proximo, agora))) throw new Error("Fonte exige leitura atual do calendário em PREPARAR.");
@@ -208,7 +221,11 @@ export function validarConclusaoEtapasV2(resposta: RespostaEtapasV2, agora: Date
   if (!recente(cp.ultimaVerificacaoEm, agora)) throw new Error("Conclusão exige verificação remota atual.");
   if (cp.fluxo === "SHOPEE_IMPULSIONAMENTO") {
     if (cp.impulsionamento.vagasEsgotadas && !recente(cp.impulsionamento.vagasVerificadasEm, agora)) throw new Error("Vagas esgotadas precisam de confirmação atual.");
-    if (cp.impulsionamento.candidatos.some(c => c.estado === "CONFIRMADO" && !recente(c.verificadoEm, agora))) throw new Error("Impulsionamentos precisam de cronômetro atual na verificação final.");
+    const final = cp.impulsionamento.verificacaoFinal;
+    if (final) {
+      if (agora.getTime() - new Date(final.iniciadaEm).getTime() > 1_200_000 || proximaConferenciaFinal(cp) ||
+        final.anuncios.some(v => new Date(v.verificadoEm) > agora || new Date(v.verificadoEm) < new Date(final.iniciadaEm) || new Date(v.verificadoEm).getTime() + v.cronometroSegundos * 1000 <= agora.getTime())) throw new Error("Conferência final exige todos os anúncios lidos e cronômetros ainda ativos, em até vinte minutos.");
+    } else if (cp.impulsionamento.candidatos.some(c => c.estado === "CONFIRMADO" && !recente(c.verificadoEm, agora))) throw new Error("Impulsionamentos precisam de cronômetro atual na verificação final.");
   }
 }
 
@@ -216,6 +233,7 @@ export function reconciliarEtapasV2(cp: CheckpointEtapasV2, intencao: IntencaoEt
   return checkpointEtapasV2Schema.parse({ ...cp, fase: "PREPARAR", reconciliacaoObrigatoria: true, ultimaOperacaoIncerta: intencao ?? cp.ultimaOperacaoIncerta });
 }
 export function alterouEstadoRemotoEtapasV2(anterior: CheckpointEtapasV2, proximo: CheckpointEtapasV2) {
+  if (JSON.stringify(anterior.impulsionamento?.verificacaoFinal) !== JSON.stringify(proximo.impulsionamento?.verificacaoFinal)) return true;
   if (proximo.plano.some(e => e.estado !== "PENDENTE" && JSON.stringify(e) !== JSON.stringify(anterior.plano.find(p => p.id === e.id)))) return true;
   if (anterior.fluxo === "SHOPEE_IMPULSIONAMENTO" && proximo.fluxo === "SHOPEE_IMPULSIONAMENTO") return proximo.impulsionamento.vagasEsgotadas !== anterior.impulsionamento.vagasEsgotadas || proximo.impulsionamento.vagasVerificadasEm !== anterior.impulsionamento.vagasVerificadasEm || proximo.impulsionamento.candidatos.some(c => c.estado !== "PENDENTE" && JSON.stringify(c) !== JSON.stringify(anterior.impulsionamento.candidatos.find(p => p.sku === c.sku)));
   return false;
@@ -223,7 +241,7 @@ export function alterouEstadoRemotoEtapasV2(anterior: CheckpointEtapasV2, proxim
 export function hashProgressoEtapasV2(cp: CheckpointEtapasV2) {
   return createHash("sha256").update(JSON.stringify([cp.objetivo, cp.criteriosConclusao, cp.plano.map(e => [e.id, e.alvo, e.tipo, e.estado]), cp.semTrabalhoComprovado,
     cp.fluxo === "SHOPEE_IMPULSIONAMENTO" ? [cp.impulsionamento.fonte.pagina, [...cp.impulsionamento.fonte.paginasLidas].sort((a, b) => a - b), cp.impulsionamento.fonte.esgotada, cp.impulsionamento.fonte.coberturaCompleta, cp.impulsionamento.vagasEsgotadas,
-      [...cp.impulsionamento.candidatos].sort((a, b) => a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0).map(c => [c.sku, c.anuncioId, c.estado])] : null,
+      [...cp.impulsionamento.candidatos].sort((a, b) => a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0).map(c => [c.sku, c.anuncioId, c.estado]), cp.impulsionamento.verificacaoFinal?.anuncios.map(v => v.anuncioId) ?? []] : null,
   ])).digest("hex");
 }
 export function resumoEtapasV2(cp: CheckpointEtapasV2, revisao: number, pendencia: string | null = null) {
@@ -236,6 +254,10 @@ export function resumoEtapasV2(cp: CheckpointEtapasV2, revisao: number, pendenci
     ultimaEvolucaoEm: cp.ultimaVerificacaoEm, ofertaId: null, pendencia, revisao };
 }
 export type ResumoEtapasV2 = ReturnType<typeof resumoEtapasV2>;
+export function proximaConferenciaFinal(cp: CheckpointEtapasV2) {
+  const b = cp.impulsionamento;
+  return b?.candidatos.find(c => c.estado === "CONFIRMADO" && !b.verificacaoFinal?.anuncios.some(v => v.anuncioId === c.anuncioId));
+}
 export function jsonSchemaRespostaEtapasV2() {
   const schema = z.toJSONSchema(respostaEtapasV2Schema, { target: "draft-7", unrepresentable: "any", io: "input" });
   const normalizar = (valor: unknown) => {
