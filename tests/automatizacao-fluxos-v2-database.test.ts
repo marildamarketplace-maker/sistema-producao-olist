@@ -831,6 +831,13 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
     await assert.rejects(operarFilaV2(c.escopo,{protocolo:2,acao:"resultado_oferta",reserva:w.reserva,revisaoEsperada:w.revisao,idOperacao:null,observacao:inventado},db),/fonte ERP/);
     await memory.exec('DELETE FROM produtos');
     assert.deepEqual(await operarFilaV2(c.escopo,op,db),fonte,"mesma reserva reaproveita a leitura persistida");
+    const vazio=await cenario();await vazio.criar(FLUXO_OFERTAS_ANUNCIO,{cp});
+    const wVazio=(await vazio.reservar([CAPACIDADE_OFERTAS_ANUNCIO])).trabalho;assert.ok(wVazio);
+    const fVazia=respostaFonteOfertasSchema.parse(await operarFilaV2(vazio.escopo,{...op,reserva:wVazio.reserva,revisaoEsperada:wVazio.revisao},db));
+    assert.equal(fVazia.fonte.produtos.length,0);
+    const semTrabalho={...inventado,candidatos:[],posicao:0,paginaConcluida:true,fonteEsgotada:true};
+    const recibo=await operarFilaV2(vazio.escopo,{protocolo:2,acao:"resultado_oferta",reserva:wVazio.reserva,revisaoEsperada:wVazio.revisao,idOperacao:null,observacao:semTrabalho},db);
+    assert.ok(recibo && "ok" in recibo && recibo.ok,"fonte vazia comprovada no servidor dispensa snapshot do navegador");
   });
 
 });

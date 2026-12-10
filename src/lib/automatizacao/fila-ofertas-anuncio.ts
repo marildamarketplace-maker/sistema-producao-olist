@@ -137,12 +137,14 @@ export async function persistirOfertaAnuncio(o: {
         if (mutanteOferta(alvo) && (!intencao || op.idOperacao !== intencao.idOperacao) || !mutanteOferta(alvo) && op.idOperacao)
             throw new ConflitoAutomatizacao("Resultado sem intenção do alvo autorizado.");
         const r = resultadoOfertaSchema.parse(op.observacao);
+        let fonteSemInteracao = false;
         if (alvo.tipo === "PREPARAR" && r.situacao === "PREPARADO") {
             const registroFonte = await tx.eventoAutomatizacaoV2.findFirst({ where: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "FONTE_OFERTA" }, select: { dados: true } });
             if (registroFonte) {
                 const fonte = fonteOfertasSchema.parse(registroFonte.dados);
                 if (agora.getTime() - new Date(fonte.consultadoEm).getTime() > 300_000 || r.pagina !== fonte.pagina || r.posicao === null || r.posicao > fonte.produtos.length || r.paginaConcluida && r.posicao !== fonte.produtos.length || r.fonteEsgotada && (fonte.temMais || !r.paginaConcluida)
                     || r.candidatos?.some(c => !fonte.produtos.slice(fonte.posicao, r.posicao!).some(p => p.sku === c.sku && p.ordemERP === c.ordemERP && p.saldoERP > 0 && p.saldoERP === c.saldoERP))) throw new ConflitoAutomatizacao("Candidatos ou cursor fora da fonte ERP reservada.");
+                fonteSemInteracao = r.candidatos?.length === 0 && fonte.produtos.slice(fonte.posicao, r.posicao!).every(p => p.saldoERP <= 0);
             }
         }
         if (!["FALHA_LEITURA", "BLOQUEADO", "INCERTO"].includes(r.situacao)) {
@@ -156,7 +158,7 @@ export async function persistirOfertaAnuncio(o: {
                 if (dados.ferramenta === "browser_click")
                     clique = Math.max(clique, dados.sequencia);
             }
-            if (snapshot < 0 || r.submetido && (clique < 0 || snapshot <= clique))
+            if (!fonteSemInteracao && snapshot < 0 || r.submetido && (clique < 0 || snapshot <= clique))
                 throw new ConflitoAutomatizacao("Prova exige snapshot posterior à interação.");
         }
         let aplicado: ReturnType<typeof aplicarOferta>;
