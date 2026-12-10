@@ -1,3 +1,5 @@
+import { respostaFonteOfertasSchema } from "../src/lib/automatizacao/fonte-ofertas";
+import { eventosParaDivulgar } from "../src/lib/calendario-comercial/divulgacao";
 import { FLUXO_OFERTAS_ANUNCIO, CAPACIDADE_OFERTAS_ANUNCIO, inicialOfertas, alvoOferta, aplicarOferta, resultadoOfertaSchema, checkpointOfertasSchema, type CheckpointOfertas } from "../src/lib/automatizacao/ofertas-anuncio-v2";
 import { consumirOfertaAnuncio } from "../src/lib/automatizacao/worker-ofertas-anuncio";
 import { periodoCalendario } from "../src/lib/automatizacao/preparacao-impulsionamento";
@@ -796,6 +798,39 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
       assert.equal(checkpointOfertasSchema.parse(salvo.checkpointV2).periodos[0].confirmados, 1);
       assert.equal((await c.reservar([CAPACIDADE_OFERTAS_ANUNCIO])).trabalho, null);
     }
+  });
+
+  await t.test("fonte ERP limita página, isola aplicativo, preserva estoque e reaproveita recibo da reserva", async () => {
+    await memory.exec(`CREATE TABLE produtos(id uuid PRIMARY KEY, aplicativo_id uuid, sku text, titulo text, ativo boolean);
+      CREATE TABLE calendario_evento_produtos(aplicativo_id uuid,produto_id uuid,evento_id text);
+      CREATE TABLE movimentacoes_estoque(id uuid PRIMARY KEY,aplicativo_id uuid,produto_id uuid,tipo_movimento text,quantidade int,created_at timestamptz);
+      CREATE TABLE produto_olist(id uuid,produto_id uuid,titulo_final text,updated_at timestamptz);`);
+    const c = await cenario(), outro = await cenario(), agora = new Date();
+    let cp = inicialOfertas(agora);
+    const periodo = { inicio: new Date(agora.getTime()+3_600_000).toISOString(), fim: new Date(agora.getTime()+7_200_000).toISOString(), capacidade: 20, ofertaId: null, origem: "VAGA", anunciosExistentes: [] };
+    cp = aplicarOferta(cp, alvoOferta(cp)!, resultadoOfertaSchema.parse({ alvo: "periodos:1", observadoEm: agora.toISOString(), situacao: "PERIODOS", motivo: "NENHUM", periodos: [periodo], pagina: 1, paginaConcluida: true, posicao: null, fonteEsgotada: null, candidatos: null, ofertaId: null, anuncioId: null, variantes: null, todasVariantesConferidas: false, statusAgendado: false, listaReconsultada: true, cursorPreparacao: null, submetido: false }), agora).checkpoint;
+    const evento = eventosParaDivulgar({ mes: cp.contexto.mesFonte, regiao: "Nacional", pagina: 0 })[0].id;
+    for (const app of [c.aplicativoId, outro.aplicativoId]) for (let i=0;i<22;i++) {
+      const id = randomUUID();
+      await memory.query('INSERT INTO produtos VALUES ($1,$2,$3,$4,true)',[id,app,`${app===c.aplicativoId ? "PROPRIO" : "OUTRO"}-${i}`,"Produto"]);
+      await memory.query('INSERT INTO calendario_evento_produtos VALUES ($1,$2,$3)',[app,id,evento]);
+      await memory.query("INSERT INTO movimentacoes_estoque VALUES ($1,$2,$3,'entrada',2,now()-interval '1 minute')",[randomUUID(),app,id]);
+    }
+    const execFonte = await c.criar(FLUXO_OFERTAS_ANUNCIO,{cp});
+    await db.eventoAutomatizacaoV2.create({data:{aplicativoId:c.aplicativoId,execucaoId:execFonte.id,tipo:"RESULTADO_OFERTA",idOperacao:`oferta:${randomUUID()}`,dados:{observacao:{situacao:"PREPARADO",candidatos:[{sku:"PROPRIO-0",anuncioId:"123456"}]}}}});
+    const w=(await c.reservar([CAPACIDADE_OFERTAS_ANUNCIO])).trabalho; assert.ok(w);
+    const op={protocolo:2 as const,acao:"fonte_oferta" as const,reserva:w.reserva,revisaoEsperada:w.revisao};
+    const fonte=respostaFonteOfertasSchema.parse(await operarFilaV2(c.escopo,op,db));
+    assert.equal(fonte.fonte.produtos.length,20); assert.equal(fonte.fonte.temMais,true);
+    assert.equal(fonte.fonte.produtos.find(p=>p.sku==="PROPRIO-0")?.anuncioId,"123456");
+    assert.ok(fonte.fonte.produtos.every(p=>p.sku.startsWith("PROPRIO-")&&p.saldoERP===2));
+    assert.equal(await operarFilaV2(outro.escopo,op,db),null);
+    const inventado = resultadoOfertaSchema.parse({ alvo: alvoOferta(cp)!.chave, observadoEm: new Date().toISOString(), situacao: "PREPARADO", motivo: "NENHUM", periodos: null, pagina: 1, paginaConcluida: false, posicao: 1, fonteEsgotada: false,
+      candidatos: [{ anuncioId: "10", sku: "OUTRO-0", saldoERP: 2, ordemERP: 0, variantes: [{ varianteId: "1", sku: "V-1", elegivel: true, precoOriginalCentavos: 1000, saldoPermitido: 100, precoOfertaCentavos: 850, estoqueCampanha: 100, habilitada: true, compraSemLimite: true }] }],
+      ofertaId: null, anuncioId: null, variantes: null, todasVariantesConferidas: false, statusAgendado: false, listaReconsultada: false, cursorPreparacao: null, submetido: false });
+    await assert.rejects(operarFilaV2(c.escopo,{protocolo:2,acao:"resultado_oferta",reserva:w.reserva,revisaoEsperada:w.revisao,idOperacao:null,observacao:inventado},db),/fonte ERP/);
+    await memory.exec('DELETE FROM produtos');
+    assert.deepEqual(await operarFilaV2(c.escopo,op,db),fonte,"mesma reserva reaproveita a leitura persistida");
   });
 
 });

@@ -66,7 +66,7 @@ export const resultadoOfertaSchema = z.object({ alvo: z.string().min(1).max(160)
     candidatos: z.array(candidatoOfertaSchema).max(5).nullable(), ofertaId: id.nullable(), anuncioId: id.nullable(), variantes: variantes.nullable(),
     todasVariantesConferidas: z.boolean(), statusAgendado: z.boolean(), listaReconsultada: z.boolean(), submetido: z.boolean(),
     cursorPreparacao: z.string().min(1).max(160).nullable(),
-    motivo: z.enum(["NENHUM", "TIMEOUT", "ELEMENTO_INDISPONIVEL", "DIVERGENCIA", "LOGIN", "CAPTCHA", "OUTRO"]),
+    motivo: z.enum(["NENHUM", "TIMEOUT", "ELEMENTO_INDISPONIVEL", "DIVERGENCIA", "LOGIN", "CAPTCHA", "OUTRO", "CAMPO_BUSCA_INDISPONIVEL", "VARIANTES_INDISPONIVEIS", "LISTA_OFERTAS_INDISPONIVEL"]),
 }).strict();
 export function inicialOfertas(agora: Date): CheckpointOfertas {
     const dataBase = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(agora);
@@ -296,3 +296,15 @@ export function reconciliarOfertas(cp: CheckpointOfertas, intencao?: unknown) {
     return novo;
 }
 export function schemaResultadoOferta() { return z.toJSONSchema(resultadoOfertaSchema, { target: "draft-7", io: "input" }); }
+
+/** Retomada humana reabre somente preparação sem nenhum efeito comercial. */
+export function retomarPreparacaoOfertas(entrada: CheckpointOfertas, agora: Date) {
+    const cp = reconciliarOfertas(entrada);
+    if (cp.incerta) return cp;
+    for (const p of cp.periodos) {
+        if (p.estado !== "PARCIAL" || p.confirmados !== 0 || p.ofertaId !== null || p.origem !== "VAGA" || !p.motivo?.startsWith("Duas falhas sem avanço:") || new Date(p.inicio) <= agora) continue;
+        p.estado = "PENDENTE"; p.motivo = null;
+        for (const chave of Object.keys(cp.falhas)) if (chave.startsWith(`${p.chave}:fonte:`)) delete cp.falhas[chave];
+    }
+    return normalizarOfertas(cp, agora);
+}

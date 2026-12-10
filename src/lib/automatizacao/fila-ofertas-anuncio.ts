@@ -1,3 +1,6 @@
+import { montarConsultaDivulgacao, serializarPaginaDivulgacao } from "../calendario-comercial/divulgacao-consulta";
+import { eventosParaDivulgar } from "../calendario-comercial/divulgacao";
+import { fonteOfertasSchema } from "./fonte-ofertas";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type ExecucaoAutomatizacao, type TentativaAutomatizacao } from "@prisma/client";
@@ -88,6 +91,28 @@ export async function persistirOfertaAnuncio(o: {
     }
     if (op.revisaoEsperada !== ex.revisaoCheckpoint)
         throw new ConflitoAutomatizacao("A revisão da oferta mudou.");
+    if (op.acao === "fonte_oferta") {
+        if (alvo.tipo !== "PREPARAR" || !cp.atual) throw new ConflitoAutomatizacao("Fonte disponível somente na preparação reservada.");
+        const anterior = await tx.eventoAutomatizacaoV2.findFirst({ where: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "FONTE_OFERTA" }, select: { dados: true } });
+        if (anterior) return { ok: true as const, revisao: ex.revisaoCheckpoint, fonte: fonteOfertasSchema.parse(anterior.dados) };
+        const eventos = eventosParaDivulgar({ mes: cp.contexto.mesFonte, regiao: "Nacional", pagina: cp.atual.pagina - 1 });
+        await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
+        const pagina = serializarPaginaDivulgacao(await tx.$queryRaw<unknown[]>(montarConsultaDivulgacao(escopo.aplicativoId, eventos, cp.atual.pagina - 1, agora)));
+        const skus = pagina.produtos.map(p => p.sku);
+        const vinculos = skus.length ? await tx.$queryRaw<{ sku: string; anuncioId: string }[]>(Prisma.sql`
+          SELECT DISTINCT ON (c->>'sku') c->>'sku' AS sku, c->>'anuncioId' AS "anuncioId"
+          FROM automatizacao_evento_v2 e CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.dados->'observacao'->'candidatos')='array' THEN e.dados->'observacao'->'candidatos' ELSE '[]'::jsonb END) c
+          WHERE e."aplicativoId"=${escopo.aplicativoId}::uuid AND e."execucaoId"=${ex.id}::uuid
+            AND e."idOperacao">='oferta:' AND e."idOperacao"<'oferta;'
+            AND e.tipo='RESULTADO_OFERTA' AND e.dados->'observacao'->>'situacao'='PREPARADO'
+            AND c->>'sku' IN (${Prisma.join(skus)}) AND c->>'anuncioId' ~ '^[0-9]{1,30}$'
+          ORDER BY c->>'sku', e."criadoEm" DESC, e.id DESC LIMIT 20
+        `) : [];
+        const fonte = fonteOfertasSchema.parse({ pagina: cp.atual.pagina, posicao: cp.atual.posicao, temMais: pagina.temMais, consultadoEm: agora.toISOString(),
+          produtos: pagina.produtos.map((p, i) => ({ sku: p.sku, anuncioId: vinculos.find(v => v.sku === p.sku)?.anuncioId ?? null, titulo: p.titulo.slice(0, 400), saldoERP: p.estoque, ordemERP: (cp.atual!.pagina - 1) * 20 + i })) });
+        await tx.eventoAutomatizacaoV2.create({ data: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "FONTE_OFERTA", dados: json(fonte) } });
+        return { ok: true as const, revisao: ex.revisaoCheckpoint, fonte };
+    }
     if (op.acao === "intencao_oferta") {
         if (!isDeepStrictEqual(op.alvo, alvo))
             throw new ConflitoAutomatizacao("Intenção fora do alvo da fase.");
@@ -112,6 +137,14 @@ export async function persistirOfertaAnuncio(o: {
         if (mutanteOferta(alvo) && (!intencao || op.idOperacao !== intencao.idOperacao) || !mutanteOferta(alvo) && op.idOperacao)
             throw new ConflitoAutomatizacao("Resultado sem intenção do alvo autorizado.");
         const r = resultadoOfertaSchema.parse(op.observacao);
+        if (alvo.tipo === "PREPARAR" && r.situacao === "PREPARADO") {
+            const registroFonte = await tx.eventoAutomatizacaoV2.findFirst({ where: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id, reserva: op.reserva, tipo: "FONTE_OFERTA" }, select: { dados: true } });
+            if (registroFonte) {
+                const fonte = fonteOfertasSchema.parse(registroFonte.dados);
+                if (agora.getTime() - new Date(fonte.consultadoEm).getTime() > 300_000 || r.pagina !== fonte.pagina || r.posicao === null || r.posicao > fonte.produtos.length || r.paginaConcluida && r.posicao !== fonte.produtos.length || r.fonteEsgotada && (fonte.temMais || !r.paginaConcluida)
+                    || r.candidatos?.some(c => !fonte.produtos.slice(fonte.posicao, r.posicao!).some(p => p.sku === c.sku && p.ordemERP === c.ordemERP && p.saldoERP > 0 && p.saldoERP === c.saldoERP))) throw new ConflitoAutomatizacao("Candidatos ou cursor fora da fonte ERP reservada.");
+            }
+        }
         if (!["FALHA_LEITURA", "BLOQUEADO", "INCERTO"].includes(r.situacao)) {
             const eventos = await tx.eventoAutomatizacaoV2.findMany({ where: { execucaoId: ex.id, aplicativoId: escopo.aplicativoId, reserva: op.reserva, tipo: "FERRAMENTA" }, select: { dados: true }, take: 301 });
             let snapshot = -1, clique = -1;

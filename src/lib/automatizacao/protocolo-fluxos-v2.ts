@@ -39,6 +39,7 @@ export const respostaReservaConsumidorV2Schema = z.object({ trabalho: trabalhoCo
 
 export const operacaoConsumidorV2Schema = z.union([
   operacaoWorkerV2Schema,
+  z.object({ ...cas, acao: z.literal("fonte_oferta") }).strict(),
   z.object({ ...cas, acao: z.literal("intencao_oferta"), idOperacao: z.uuid(), alvo: alvoOfertaSchema }).strict(),
   z.object({ ...cas, acao: z.literal("resultado_oferta"), idOperacao: z.uuid().nullable(), observacao: resultadoOfertaSchema }).strict(),
   z.object({ ...cas, acao: z.literal("resultado_etapa"), observacao: resultadoImpulsionamentoSchema, idOperacao: z.uuid().nullable() }).strict(),

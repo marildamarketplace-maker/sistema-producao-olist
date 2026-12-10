@@ -1,3 +1,4 @@
+import { retomarPreparacaoOfertas } from "../src/lib/automatizacao/ofertas-anuncio-v2";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { alvoOferta, aplicarOferta, checkpointOfertasSchema, inicialOfertas, normalizarOfertas, resultadoOfertaSchema, varianteOfertaSchema, validarEscritaOferta, type ResultadoOferta, type CheckpointOfertas } from "../src/lib/automatizacao/ofertas-anuncio-v2";
@@ -82,4 +83,17 @@ test("vinte anúncios concluem sem revalidar provas antigas do mesmo período", 
     assert.equal(cp.periodos[0].confirmados, 20);
     assert.equal(cp.periodos[0].estado, "COMPLETO");
     assert.equal(alvoOferta(cp), null);
+});
+
+test("retomada manual recupera somente fonte sem efeitos e preserva janela", () => {
+    let cp = prepararOfertaTeste();
+    cp.atual!.candidatos = [];
+    for (let i=0;i<2;i++) cp=aplicarOferta(cp,alvoOferta(cp)!,observacaoOferta(cp,{}),agoraOferta).checkpoint;
+    assert.equal(cp.periodos[0].estado,"PARCIAL");
+    const retomado=retomarPreparacaoOfertas(cp,agoraOferta);
+    assert.equal(retomado.periodos[0].estado,"PENDENTE"); assert.equal(alvoOferta(retomado)?.tipo,"PREPARAR");
+    assert.deepEqual(retomado.contexto,cp.contexto); assert.deepEqual(retomado.falhas,{});
+    const comEfeito=structuredClone(cp);comEfeito.periodos[0].ofertaId="900";comEfeito.periodos[0].origem="ROTINA";
+    assert.equal(retomarPreparacaoOfertas(comEfeito,agoraOferta).periodos[0].estado,"PARCIAL");
+    assert.equal(retomarPreparacaoOfertas(cp,new Date("2030-05-16T12:01:00Z")).periodos[0].estado,"PARCIAL");
 });

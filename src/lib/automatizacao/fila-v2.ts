@@ -228,7 +228,7 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
     }
     if (ex.cancelamentoSolicitadoEm && (op.acao === "intencao" || op.acao === "intencao_oferta")) throw new ConflitoAutomatizacao("Cancelamento solicitado; novas ações estão suspensas.");
     if (ex.fluxo === FLUXO_OFERTAS_ANUNCIO) return persistirOfertaAnuncio({ tx, ex, tentativa, escopo, op, agora });
-    if (op.acao === "resultado_oferta" || op.acao === "intencao_oferta") throw new ConflitoAutomatizacao("Operação restrita ao fluxo de ofertas por anúncio.");
+    if (op.acao === "resultado_oferta" || op.acao === "intencao_oferta" || op.acao === "fonte_oferta") throw new ConflitoAutomatizacao("Operação restrita ao fluxo de ofertas por anúncio.");
     if (op.acao === "resultado_etapa") return persistirResultadoImpulsionamento({ tx, ex, aplicativoId: escopo.aplicativoId, agora, op });
     if (op.revisaoEsperada !== ex.revisaoCheckpoint) throw new ConflitoAutomatizacao("Checkpoint mudou; reconcilie antes de gravar.");
     if (ex.fluxo !== "SHOPEE_OFERTA_RELAMPAGO") return persistirFaseEtapasV2({ tx, ex, tentativa, escopo, op, agora });

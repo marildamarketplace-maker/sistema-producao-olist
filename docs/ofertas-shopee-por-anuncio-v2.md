@@ -20,3 +20,15 @@ Regras comerciais e instrução versionada: [habilidade](habilidades/ofertas-sho
 ## Egress
 
 Não adiciona polling. Histórico consulta resumo, sem variantes/provas completas. Resumo tem até 100 períodos; detalhes continuam paginados. Cada fase grava um recibo limitado e agrupa eventos em lotes de até 30; o MCP local aceita até 128 KiB apenas para ofertas, preservando limite anterior nos demais fluxos. O checkpoint guarda candidatos somente do período atual. Há mais chamadas curtas por anúncio, em troca de recuperação localizada e ausência de releitura global. Não houve medição de tráfego ou economia monetária.
+
+## Preparação interna e latência
+
+O worker consulta `fonte_oferta` antes de lançar o agente na etapa PREPARAR. O servidor valida aplicativo, lease, reserva, revisão e alvo; usa a consulta paginada existente do calendário Nacional/prioridade no mês ancorado, com statement timeout de cinco segundos. Retorna no máximo 20 registros com SKU, título limitado, saldo ERP e posição; o agente vincula até cinco por fase. O recibo FONTE_OFERTA permite repetir a mesma consulta na reserva sem novo ranking. A resposta PREPARADO deve corresponder aos SKUs, saldos, posições e página fornecidos, com fonte de até cinco minutos. Não há chamada HTTP do navegador ao ERP.
+
+IDs já preparados na mesma ocorrência podem orientar acesso direto ao catálogo Shopee. Eles não autorizam salvar sem reconferir vínculo, variantes, preço e elegibilidade. Não há cache global compartilhado entre aplicativos nem entre ocorrências. Preços e estoque geral permanecem intocados.
+
+As versões comerciais padrão conhecidas usam prompt por etapa sem repetir a habilidade inteira; qualquer markdown diferente mantém o conteúdo completo para preservar personalizações. O modelo e o limite de cinco minutos por fase permanecem iguais. As instruções exigem aguardar condições do campo e verificar o valor após timeout antes de tentar uma abordagem corrigida. Falhas recebem categorias do controle envolvido.
+
+Retomada humana pode reabrir períodos parciais por duas falhas na fonte somente se não existe oferta criada, confirmação nem intenção incerta, e o início continua futuro. O orçamento global e a janela são preservados. Não reabre automaticamente nem reconstrói por suposição uma oferta com efeitos salvos.
+
+Egress adicional: uma página de até 20 registros por reserva de preparação e recibo persistido; nenhum catálogo completo ou conjunto de variantes de outros períodos é enviado. A preparação elimina navegação e snapshots do ERP, mas o ranking continua computado no banco por página. Ganho de tempo comercial e economia de tráfego não foram medidos em execução real.

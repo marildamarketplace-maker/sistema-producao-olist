@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { checkpointV2Schema } from "./protocolo-v2";
 import { checkpointDoFluxoV2 } from "./protocolo-fluxos-v2";
 import { reconciliarEtapasV2 } from "./etapas-v2";
-import { reconciliarOfertas } from "./ofertas-anuncio-v2";
+import { retomarPreparacaoOfertas } from "./ofertas-anuncio-v2";
 import { ConflitoAutomatizacao, travarAplicativoBrowser } from "./recurso-browser";
 
 export async function retomarExecucao(aplicativoId: string, id: string, aplicarAtual: boolean, db: PrismaClient = prisma) {
@@ -30,7 +30,7 @@ export async function retomarExecucao(aplicativoId: string, id: string, aplicarA
     try {
       const salvo = origem.checkpointV2 ? checkpointDoFluxoV2(origem.fluxo, origem.checkpointV2) : null;
       checkpoint = salvo?.versao === 1 ? checkpointV2Schema.parse({ ...salvo, fase: "PREPARAR", reconciliacaoObrigatoria: true })
-        : salvo?.versao === 3 ? reconciliarOfertas(salvo) : salvo ? reconciliarEtapasV2(salvo) : null;
+        : salvo?.versao === 3 ? retomarPreparacaoOfertas(salvo, new Date()) : salvo ? reconciliarEtapasV2(salvo) : null;
     } catch { throw new ConflitoAutomatizacao("O checkpoint não é compatível com o fluxo original. Preserve o progresso e reconcilie antes de retomar."); }
     if (checkpoint?.versao === 1 && checkpoint.campanha.inicio && new Date(checkpoint.campanha.inicio) <= new Date()) throw new ConflitoAutomatizacao("O período ancorado já começou ou terminou; preserve a oferta e aguarde uma nova ocorrência.");
     if (!aplicarAtual) {

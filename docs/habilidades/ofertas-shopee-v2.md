@@ -21,10 +21,12 @@ Primeiro consulte vagas e ofertas reais:
 
 Percorra as páginas de forma limitada pelo alvo reservado. Ausência comprovada de vagas e de ofertas incompletas próprias encerra normalmente, sem consultar ERP. Falha de leitura não comprova ausência. Autoria exige identidade ou sequência de criação comprovada; tema e desconto semelhantes não comprovam autoria.
 
-Quando necessário, consulte exclusivamente:
+Na preparação do worker V2, o servidor fornece uma página autorizada do calendário com SKU, título, saldo físico e cursor. Use esses dados sem navegar pelo ERP. A fonte interna usa o mesmo calendário, mês e ordem; não é uma fonte comercial alternativa. Vínculos anteriores da mesma ocorrência são pistas, nunca prova da elegibilidade atual. Se a fonte falhar, não use outra lista nem abra o navegador para contornar.
+
+A origem comercial continua sendo exclusivamente:
 https://sistema.meuryshop.com.br/controle-midia/calendario/divulgacao?mes={MES_EXECUCAO}&etapa=divulgar
 
-Substitua MES_EXECUCAO pelo mês ancorado e confira mês, ano e etapa na interface. Preserve prioridades, ordem e cursores da lista. Exija saldo físico ERP positivo verificável. Não use dashboard, Produtos parados em estoque, cotas temáticas ou outro mês como alternativa. Calendário vazio/inacessível ou vínculo ambíguo não autoriza inventar candidatos. Conte anúncios únicos por ID; confira SKU literal, referência e variantes. Busca vazia por nome exige consultar o catálogo por SKU principal/variante antes de concluir ausência.
+O servidor substitui MES_EXECUCAO pelo mês ancorado e fixa a etapa divulgar; em consulta visual autorizada, confira mês, ano e etapa na interface. Preserve prioridades, ordem e cursores da lista. Exija saldo físico ERP positivo verificável. Não use dashboard, Produtos parados em estoque, cotas temáticas ou outro mês como alternativa. Calendário vazio/inacessível ou vínculo ambíguo não autoriza inventar candidatos. Conte anúncios únicos por ID; confira SKU literal, referência e variantes. Busca vazia por nome exige consultar o catálogo por SKU principal/variante antes de concluir ausência.
 
 ## Parâmetros comerciais
 
@@ -50,7 +52,7 @@ O servidor preserva provas por anúncio. Não releia todo o lote só para renova
 
 Cinco minutos por fase; reserve 30 segundos para persistir e encerrar. Se faltar tempo antes de submeter, preserve o formulário e registre PREPARACAO_PARCIAL com cursor concreto. Não use timestamps aleatórios como progresso.
 
-Após uma falha, reinspecione e faça somente uma abordagem corrigida. Duas leituras sem avanço no alvo encerram o período como parcial, preservando confirmações; o servidor pode seguir outros períodos independentes. Login, CAPTCHA ou falta de acesso exigem intervenção, sem pedir credenciais no chat. Não contorne bloqueios.
+Antes de preencher pesquisa, confirme campo visível, habilitado e carregado com referência atual. Após timeout, confira se o valor entrou antes de repetir; espere condição concreta, sem pausas fixas nem snapshots redundantes. Após uma falha, reinspecione e faça somente uma abordagem corrigida. Duas leituras sem avanço no alvo encerram o período como parcial, preservando confirmações; o servidor pode seguir outros períodos independentes. Login, CAPTCHA ou falta de acesso exigem intervenção, sem pedir credenciais no chat. Não contorne bloqueios. Classifique falhas pelo alvo: CAMPO_BUSCA_INDISPONIVEL, VARIANTES_INDISPONIVEIS ou LISTA_OFERTAS_INDISPONIVEL; não registre seletores ou mensagens brutas.
 
 Timeout após submissão, ação em voo ou encerramento desconhecido exige quarentena e reconciliação somente por leitura da intenção exata. Nunca repita Confirmar sem prova conclusiva de que a submissão não ocorreu. Não libere o navegador por conta própria.
 
