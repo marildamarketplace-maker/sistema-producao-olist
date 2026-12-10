@@ -7,6 +7,7 @@ export const CAPACIDADE_WORKER_V2 = "ofertas-shopee.etapas.v2" as const;
 export const LIMITES_V2 = {
   anuncios: 20, lote: 5, variantes: 50, paginas: 200, checkpointBytes: 256_000,
   timeoutFaseMs: 300_000, timeoutMaximoFaseMs: 300_000,
+  minimoPreparacaoFaseMs: 60_000,
   falhasEtapa: 3, repeticoesSemAvanco: 2, backoffInicialMs: 30_000,
   eventosPorLote: 30, eventosPorFase: 300,
   execucaoMs: 7_200_000, maxFases: 100, validadeVerificacaoMs: 300_000,
@@ -172,11 +173,17 @@ const eventoFerramentaV2Schema = z.object({
   tipo: z.enum(["ferramenta_iniciada", "ferramenta_concluida", "ferramenta_falhou", "turno_concluido", "fluxo_invalido"]),
   ferramenta: z.enum(["browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option", "browser_wait_for", "browser_tabs", "browser_take_screenshot", "browser_handle_dialog", "browser_hover", "browser_drag", "browser_resize", "desconhecida"]).optional(),
   itemId: z.string().regex(/^[a-f0-9]{64}$/).optional(), duracaoMs: z.number().finite().nonnegative().max(86_400_000).optional(),
+  motivoFalha: z.enum(["TIMEOUT", "ALVO_DESATUALIZADO", "ALVO_AMBIGUO", "ELEMENTO_INDISPONIVEL", "OUTRA_FALHA"]).optional(),
 }).strict();
 export const processoNaoIniciadoV2Schema = z.object({ tipo: z.literal("processo_nao_iniciado"), processoIniciado: z.literal(false),
   motivo: z.enum(["EXECUTAVEL_AUSENTE", "PERMISSAO_NEGADA", "INICIALIZACAO_FALHOU", "PRAZO_ESGOTADO_ANTES_DESPACHO", "ESTADO_DESATUALIZADO_ANTES_DESPACHO"]) }).strict();
 export type ProvaProcessoNaoIniciadoV2 = z.infer<typeof processoNaoIniciadoV2Schema>;
-export const eventoV2Schema = z.union([eventoFerramentaV2Schema, z.object({ tipo: z.literal("fase_preparada"), fase: faseV2Schema, hashPromptFase: z.string().regex(/^[a-f0-9]{64}$/) }).strict(), processoNaoIniciadoV2Schema]);
+export const diagnosticoFaseV2Schema = z.object({ tipo: z.literal("diagnostico_fase"),
+  etapa: z.enum(["EXECUTOR", "RESPOSTA", "TRANSICAO", "CONCLUSAO"]),
+  motivo: z.enum(["TIMEOUT", "INTERROMPIDA", "CONTRATO_INVALIDO", "REGRA_INVALIDA", "FALHA_EXECUTOR"]),
+  campos: z.array(z.enum(["checkpoint", "desfecho", "resultado", "resumoWhatsapp", "formularioSalvo", "evidencia", "resposta"])).max(7),
+}).strict();
+export const eventoV2Schema = z.union([eventoFerramentaV2Schema, diagnosticoFaseV2Schema, z.object({ tipo: z.literal("fase_preparada"), fase: faseV2Schema, hashPromptFase: z.string().regex(/^[a-f0-9]{64}$/) }).strict(), processoNaoIniciadoV2Schema]);
 export const operacaoWorkerV2Schema = z.discriminatedUnion("acao", [
   z.object({ protocolo: z.literal(2), acao: z.literal("validar") }).strict(),
   z.object({ protocolo: z.literal(2), acao: z.literal("reservar"), capacidades: z.tuple([z.literal(CAPACIDADE_WORKER_V2)]), workerBuild: versaoSegura, cli: versaoSegura }).strict(),

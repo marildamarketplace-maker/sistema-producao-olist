@@ -182,13 +182,14 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
   });
   await t.test("tempo restante restringe fase e orçamento vencido não despacha novo processo", async () => {
     const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO");
-    await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { preparacaoInicioEm: new Date(Date.now() - 280_000) } });
+    await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { preparacaoInicioEm: new Date(Date.now() - 220_000) } });
     const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
-    assert.ok(w.timeoutMs <= 20_000 && w.timeoutMs >= 10_000);
+    assert.ok(w.timeoutMs <= 80_000 && w.timeoutMs >= 60_000);
     const c2 = await cenario(), ex2 = await c2.criar("SHOPEE_IMPULSIONAMENTO");
-    await db.execucaoAutomatizacao.update({ where: { id: ex2.id }, data: { preparacaoInicioEm: new Date(Date.now() - 300_001) } });
+    await db.execucaoAutomatizacao.update({ where: { id: ex2.id }, data: { preparacaoInicioEm: new Date(Date.now() - 280_000) } });
     assert.equal((await c2.reservar()).trabalho, null);
     assert.equal((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex2.id } })).status, "FALHA_FINAL");
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex2.id, tipo: "FASE_INICIADA" } }), 0);
   });
 
   const { limparHistoricoRotinas, revisaoHistorico } = await import("../src/lib/automatizacao/limpeza-historico");

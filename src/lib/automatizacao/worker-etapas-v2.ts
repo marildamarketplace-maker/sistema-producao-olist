@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { ZodError } from "zod";
 import { ImageAnalysisProviderError } from "@/services/image-analysis/ImageAnalysisProviderError";
 import type { EventoSeguroCodex } from "@/services/image-analysis/executarCodexCli";
 import {
@@ -11,7 +12,7 @@ import {
   operacaoConsumidorV2Schema, trabalhoEtapasV2Schema,
   type OperacaoConsumidorV2, type TrabalhoEtapasV2,
 } from "./protocolo-fluxos-v2";
-import { LIMITES_V2, processoNaoIniciadoV2Schema, respostaMutacaoV2Schema, type ProvaProcessoNaoIniciadoV2 } from "./protocolo-v2";
+import { LIMITES_V2, diagnosticoFaseV2Schema, processoNaoIniciadoV2Schema, respostaMutacaoV2Schema, type ProvaProcessoNaoIniciadoV2 } from "./protocolo-v2";
 
 export type ApiEtapasV2 = (corpo: OperacaoConsumidorV2, timeoutMs?: number) => Promise<unknown>;
 export type ExecutarEtapaV2 = (opcoes: {
@@ -106,6 +107,8 @@ export async function consumirFaseEtapasV2(opcoes: {
   let terminou = false, executorInvocado = false;
   let falhaAntesDespacho: "FALHA_RECUPERAVEL" | "FALHA_FINAL" | null = null;
   let provaNaoIniciado: ProvaProcessoNaoIniciadoV2 | null = null;
+  let etapaDiagnostico: "EXECUTOR" | "RESPOSTA" | "TRANSICAO" | "CONCLUSAO" = "EXECUTOR";
+  let diagnostico: ReturnType<typeof diagnosticoFaseV2Schema.parse> | undefined;
   try {
     const trabalhoFase = { ...trabalho, revisao, checkpoint: { ...trabalho.checkpoint, fase } };
     const prompt = promptEtapasV2(trabalhoFase);
@@ -116,7 +119,9 @@ export async function consumirFaseEtapasV2(opcoes: {
     const dado = await opcoes.executar({ trabalho: trabalhoFase, prompt,
       schema: jsonSchemaRespostaEtapasV2(), signal, onEvento, prepararDespacho });
     terminou = true;
+    etapaDiagnostico = "RESPOSTA";
     resposta = respostaEtapasV2Schema.parse(dado);
+    etapaDiagnostico = "TRANSICAO";
     if (resposta.checkpoint) {
       validarTransicaoEtapasV2(trabalho.checkpoint, resposta.checkpoint, agora());
       if (trabalho.checkpoint.reconciliacaoObrigatoria && !resposta.checkpoint.reconciliacaoObrigatoria && !snapshotConcluido) throw new Error("Reconciliação sem snapshot nesta fase.");
@@ -128,9 +133,16 @@ export async function consumirFaseEtapasV2(opcoes: {
       }
       if (trabalho.checkpoint.ultimaOperacaoIncerta && !resposta.checkpoint.ultimaOperacaoIncerta && !snapshotConcluido) throw new Error("Reconciliação sem snapshot remoto.");
     }
+    etapaDiagnostico = "CONCLUSAO";
     validarConclusaoEtapasV2(resposta, agora());
     if (["SUCESSO", "SEM_TRABALHO"].includes(resposta.desfecho) && (fase !== "VERIFICAR" || !snapshotConcluido)) throw new Error("Conclusão exige fase final e snapshot real.");
   } catch (erro) {
+    const camposPermitidos = ["checkpoint", "desfecho", "resultado", "resumoWhatsapp", "formularioSalvo", "evidencia", "resposta"] as const;
+    const campos = erro instanceof ZodError
+      ? camposPermitidos.filter(c => erro.issues.some(i => (i.path[0] ?? "resposta") === c)) : [];
+    diagnostico = diagnosticoFaseV2Schema.parse({ tipo: "diagnostico_fase", etapa: etapaDiagnostico,
+      motivo: signal.aborted ? "INTERROMPIDA" : erro instanceof ImageAnalysisProviderError && erro.code === "TIMEOUT" ? "TIMEOUT"
+        : erro instanceof ZodError ? "CONTRATO_INVALIDO" : etapaDiagnostico === "EXECUTOR" ? "FALHA_EXECUTOR" : "REGRA_INVALIDA", campos });
     if ((erro instanceof PrazoDespachoEtapasEsgotado || erro instanceof EstadoDesatualizadoAntesDespacho) && quantidadeEventos === 0) {
       falhaAntesDespacho = "FALHA_RECUPERAVEL";
       provaNaoIniciado = { tipo: "processo_nao_iniciado", processoIniciado: false,
@@ -151,6 +163,10 @@ export async function consumirFaseEtapasV2(opcoes: {
     while (eventos.length) await flush();
     await pendente;
   }
+  if (diagnostico && !falhaAntesDespacho && !erroPersistencia) {
+    try { await enviar({ protocolo: 2, acao: "eventos", reserva: trabalho.reserva, eventos: [diagnostico] }); }
+    catch { erroPersistencia = true; }
+  }
   if (falhaAntesDespacho && provaNaoIniciado && !erroPersistencia && !fluxoInvalido && !emVoo.size && !signal.aborted) {
     try { await enviar({ protocolo: 2, acao: "eventos", reserva: trabalho.reserva, eventos: [provaNaoIniciado] }); }
     catch { return finalizar({ desfecho: "INCERTA", checkpoint: null, formularioSalvo: false, evidencia: null,
@@ -165,7 +181,8 @@ export async function consumirFaseEtapasV2(opcoes: {
   if (!encerramentoComprovado || !resposta) {
     const incerta = mutante || emVoo.size > 0 || fluxoInvalido || erroPersistencia || !turnoConcluido;
     return finalizar({ desfecho: incerta ? "INCERTA" : "FALHA_RECUPERAVEL", checkpoint: null,
-      resultado: incerta ? "Fase interrompida ou sem prova de encerramento das ferramentas. Não repita ações; preserve o alvo e reconcilie o estado remoto." : "A resposta da fase não passou no contrato; reconcilie o estado remoto antes de retomar.",
+      resultado: (incerta ? "Fase interrompida ou sem prova de encerramento das ferramentas. Não repita ações; preserve o alvo e reconcilie o estado remoto." : "A resposta da fase não passou no contrato; reconcilie o estado remoto antes de retomar.") +
+        (diagnostico ? ` Diagnóstico: ${diagnostico.motivo}; etapa ${diagnostico.etapa}${diagnostico.campos.length ? `; campos ${diagnostico.campos.join(", ")}` : ""}.` : ""),
       resumoWhatsapp: incerta ? `⚠️ ${canal}: resultado incerto; escritas suspensas para reconciliação.` : `⚠️ ${canal}: falha de contrato; reconciliação pendente.`,
       evidencia: null, formularioSalvo: false }, encerramentoComprovado);
   }

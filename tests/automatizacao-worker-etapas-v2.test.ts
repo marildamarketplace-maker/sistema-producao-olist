@@ -93,6 +93,28 @@ test("preparação não remove a reconciliação obrigatória sem snapshot remot
   assert.equal(fim(f.chamadas).checkpoint, null);
 });
 
+test("rejeição da resposta registra campo permitido sem persistir valores privados", async () => {
+  const f = fila();
+  await consumirFaseEtapasV2({ trabalho: trabalho(), api: f.api, signal: signal(), agora: () => agora,
+    executar: async ({ onEvento }) => {
+      conferir(onEvento); onEvento({ tipo: "turno_concluido" });
+      return { ...resposta(checkpoint()), resumoWhatsapp: "SECRET_TOKEN".repeat(40) };
+    } });
+  const eventos = f.chamadas.flatMap(c => c.acao === "eventos" ? c.eventos : []);
+  assert.ok(eventos.some(e => e.tipo === "diagnostico_fase" && e.etapa === "RESPOSTA" && e.motivo === "CONTRATO_INVALIDO" && e.campos.includes("resumoWhatsapp")));
+  assert.match(fim(f.chamadas).resultado, /CONTRATO_INVALIDO.*RESPOSTA.*resumoWhatsapp/);
+  assert.doesNotMatch(JSON.stringify(f.chamadas), /SECRET_TOKEN/);
+});
+
+test("timeout do executor tem diagnóstico específico e mantém quarentena", async () => {
+  const f = fila();
+  await consumirFaseEtapasV2({ trabalho: trabalho(), api: f.api, signal: signal(), agora: () => agora,
+    executar: async () => { throw new ImageAnalysisProviderError("SECRET_ERRO", { code: "TIMEOUT", provider: "codex-local", retriable: true }); } });
+  assert.match(fim(f.chamadas).resultado, /Diagnóstico: TIMEOUT; etapa EXECUTOR/);
+  assert.equal(fim(f.chamadas).encerramentoComprovado, false);
+  assert.doesNotMatch(JSON.stringify(f.chamadas), /SECRET_ERRO/);
+});
+
 test("impulsionamento registra intenção e hash antes de executar uma ação e confirmar cronômetro", async () => {
   const cp = checkpoint("SHOPEE_IMPULSIONAMENTO"), f = fila();
   let executadas = 0;

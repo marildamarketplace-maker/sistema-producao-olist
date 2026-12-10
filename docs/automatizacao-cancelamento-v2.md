@@ -61,6 +61,18 @@ da próxima fase é limitado ao tempo restante. Página nova, candidato coletado
 repetição de descarte não reiniciam o orçamento; vínculo novo ou inelegibilidade
 individual inédita comprovada representam resolução. O teto global permanece.
 
+Uma nova fase de preparação exige pelo menos 60 segundos restantes; abaixo disso
+encerra sem despachar o CLI e registra o limite para retomada manual. O piso evita
+iniciar uma fase de poucos segundos e não reinicia o orçamento acumulado.
+
+Falhas do consumidor registram `diagnostico_fase` com etapa (executor, resposta,
+transição ou conclusão), categoria fixa e nomes permitidos dos campos inválidos.
+Falhas de ferramentas registram `motivoFalha` categórico, inclusive timeout, alvo
+ambíguo, referência desatualizada ou elemento indisponível. Mensagens, argumentos,
+conteúdo da página, valores inválidos e credenciais não entram no histórico.
+Esses diagnósticos exigem o consumidor atualizado; não afrouxam a quarentena nem
+comprovam que uma ação remota terminou.
+
 Preparar até cinco candidatos por chamada e resolver os vínculos antes de outra
 página. Manter posição/cursor e não declarar cobertura integral de uma página
 parcialmente lida. O checkpoint tem teto de 100 candidatos; chegar ao teto sem

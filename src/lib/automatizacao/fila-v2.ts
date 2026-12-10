@@ -133,8 +133,9 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
         await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: rotina.impulsionamentoLiberadoEm } });
         return vazia;
       }
-      if (ex.fasesV2 >= 100 || ex.iniciadaV2 && agora.getTime() - ex.iniciadaV2.getTime() >= 7_200_000 || restante < 10_000 || legadoSemFonte) {
-        const motivo = legadoSemFonte ? "Checkpoint anterior sem fonte do calendário. Reconcilie o estado remoto e inicie uma execução com a configuração atual." : restante < 10_000 ? MOTIVO_LIMITE_PREPARACAO : "Limite de fases ou duração da execução atingido.";
+      const semMargemPreparacao = preparandoShopee && restante < LIMITES_V2.minimoPreparacaoFaseMs;
+      if (ex.fasesV2 >= 100 || ex.iniciadaV2 && agora.getTime() - ex.iniciadaV2.getTime() >= 7_200_000 || semMargemPreparacao || legadoSemFonte) {
+        const motivo = legadoSemFonte ? "Checkpoint anterior sem fonte do calendário. Reconcilie o estado remoto e inicie uma execução com a configuração atual." : semMargemPreparacao ? `${MOTIVO_LIMITE_PREPARACAO} É necessário ao menos um minuto restante para iniciar outra fase com segurança.` : "Limite de fases ou duração da execução atingido.";
         const reserva = randomUUID();
         await tx.tentativaAutomatizacao.create({ data: { id: reserva, execucaoId: ex.id, worker: escopo.id, rodada: ex.rodada, status: "FALHA_FINAL", resultado: motivo, encerradaEm: agora } });
         await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { status: "FALHA_FINAL", resumoV2: json(resumir(motivo)) } });

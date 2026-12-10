@@ -8,6 +8,21 @@ const item = (type: string, status = "in_progress") => JSON.stringify({
     arguments: { senha: "SECRET_ARGUMENTO" }, result: "SECRET_RESULTADO", error: "SECRET_ERRO" },
 });
 
+test("classifica timeout e alvo ambíguo sem persistir mensagem privada do MCP", () => {
+  for (const [mensagem, motivo] of [["Timeout 5000ms exceeded SECRET_COOKIE", "TIMEOUT"],
+    ["strict mode violation SECRET_SKU", "ALVO_AMBIGUO"],
+    ["Element intercepts pointer events SECRET_TOKEN", "ELEMENTO_INDISPONIVEL"]]) {
+    const eventos: EventoSeguroCodex[] = [];
+    const observador = criarObservadorSeguroCodex(e => eventos.push(e));
+    observador.escrever(item("item.started") + "\n");
+    observador.escrever(JSON.stringify({ type: "item.completed", item: { type: "mcp_tool_call", id: "SECRET_ID", server: "browser", tool: "browser_click",
+      status: "completed", result: { isError: true, content: [{ type: "text", text: mensagem }] } } }) + "\n");
+    assert.equal(eventos.at(-1)?.tipo, "ferramenta_falhou");
+    assert.equal(eventos.at(-1)?.motivoFalha, motivo);
+    assert.doesNotMatch(JSON.stringify(eventos), /SECRET|5000|strict mode/);
+  }
+});
+
 test("observa JSONL incremental e mantém somente metadados permitidos", () => {
   const eventos: EventoSeguroCodex[] = [];
   let tempo = 10;

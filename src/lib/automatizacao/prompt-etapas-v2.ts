@@ -117,7 +117,11 @@ retornar BLOQUEADA; não espere intervenção nem recarregue desafios repetidame
 Não envie mensagens fora das ações expressamente previstas na habilidade. O resumo
 de WhatsApp será tratado pelo servidor, nunca enviado diretamente por você.
 Não encadeie outra fase nem execute toda a habilidade de uma vez. Esta chamada tem
-${trabalho.timeoutMs} ms; retorne o progresso salvo antes do limite. O checkpoint tem
+${trabalho.timeoutMs} ms; retorne o progresso salvo antes do limite.
+Reserve os últimos 30 segundos para produzir e conferir o JSON de resposta. Não
+inicie outra busca ou interação quando essa margem for atingida; retorne o progresso
+parcial válido com CONTINUAR. Não invente campos, confirmações nem evidências.
+O checkpoint tem
 teto de ${LIMITES_V2.checkpointBytes} bytes na representação PostgreSQL jsonb::text,
 incluindo espaços e reserva para recuperação; JSON compacto não mede esse limite.
 Nunca use referências DOM antigas como prova de identidade. Reabra e confira alvos
