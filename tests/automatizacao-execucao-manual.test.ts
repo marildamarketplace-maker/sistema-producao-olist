@@ -9,7 +9,9 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
   const usuario = { ativo: true, aplicativoId, podeVisualizarAutomatizacao: true, podeIntervirAutomatizacao: true };
   let encontrada = true, disponivel = true, criadas = 0, locks = 0, conflito = false;
   let motorRotina: "V1" | "V2" = "V1", fluxoRotina: string | null = null;
-  let existente: { id: string; status: string; motor: string; fluxo: string | null } | null = null;
+  type Execucao = { id: string; status: string; motor: string; fluxo: string | null };
+  let existente: Execucao | null = null;
+  let ultimaEncerrada: Execucao | null = null;
   const atualizacoes: Record<string, unknown>[] = [];
   const marcadores: unknown[] = [];
   const tx = {
@@ -31,9 +33,14 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
         if (data.status) existente!.status = String(data.status);
         return { count: 1 };
       },
-      findFirst: async ({ where }: { where: unknown }) => {
-        const filtro = where as { status: { notIn?: string[] } };
-        assert.deepEqual(where, { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: filtro.status.notIn?.length === 5 ? ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"] : ["CONCLUIDA", "SUBSTITUIDA", "CANCELADA"] } });
+      findFirst: async ({ where, orderBy }: { where: unknown; orderBy?: unknown }) => {
+        const filtro = where as { status?: { notIn?: string[] } };
+        assert.deepEqual(where, { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" },
+          ...(filtro.status ? { status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"] } } : {}) });
+        if (!filtro.status) {
+          assert.deepEqual(orderBy, [{ previstoEm: "desc" }, { geracao: "desc" }, { id: "desc" }]);
+          return ultimaEncerrada ?? existente;
+        }
         return filtro.status.notIn?.includes(existente?.status ?? "") ? null : existente;
       },
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -122,6 +129,17 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
     assert.equal((await executar()).status, 409);
     assert.equal(existente.status, status);
   }
+  for (const status of ["CANCELADA", "CONCLUIDA", "SUBSTITUIDA"]) {
+    existente = { id: randomUUID(), status: "FALHA_FINAL", motor: "V2", fluxo: fluxoRotina };
+    const antiga = existente.id;
+    ultimaEncerrada = { id: randomUUID(), status, motor: "V2", fluxo: fluxoRotina };
+    const nova = await executar();
+    assert.equal(nova.status, 200);
+    const retorno = await nova.json();
+    assert.equal(retorno.situacao, "CRIADA");
+    assert.notEqual(retorno.id, antiga);
+  }
+  ultimaEncerrada = null;
   existente = null;
   disponivel = false;
   assert.equal((await executar()).status, 409);

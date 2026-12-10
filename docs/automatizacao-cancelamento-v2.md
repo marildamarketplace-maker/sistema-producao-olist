@@ -34,6 +34,11 @@ o cooldown da rotina nem libera outras ocorrências. Quarentena, exclusividade d
 navegador, fonte atual, prioridade e confirmação dos cronômetros continuam exigidas.
 O evento também permite identificar o pedido manual antes da primeira fase.
 
+Ao testar, uma execução aberta tem precedência. Se não houver execução aberta,
+considera-se a ocorrência mais recente, desempatada por geração e ID. Uma ocorrência
+cancelada, concluída ou substituída não permite recuperar uma falha histórica mais
+antiga como bloqueio: o teste cria outra execução, preservando o histórico.
+
 Usar somente o calendário de divulgação do mês atual em America/Sao_Paulo,
 `etapa=divulgar&ordem=estoque_desc`, recarregando a fonte em cada execução.
 `fonte.calendario` registra origem, mês, ano e instante da leitura. Uma intenção de

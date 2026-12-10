@@ -245,11 +245,13 @@ async function alterar(request: Request, contexto: Contexto) {
           where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "FALHA_FINAL", "BLOQUEADA", "SUBSTITUIDA", "CANCELADA"] } },
           select: { id: true, status: true, motor: true, fluxo: true },
         });
-        const existente = ativa ?? await tx.execucaoAutomatizacao.findFirst({
-          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" }, status: { notIn: ["CONCLUIDA", "SUBSTITUIDA", "CANCELADA"] } },
-          orderBy: { previstoEm: "desc" },
+        const ultima = ativa ?? await tx.execucaoAutomatizacao.findFirst({
+          where: { aplicativoId, rotinaId, tipo: { not: "TESTE_ROTINA" } },
+          orderBy: [{ previstoEm: "desc" }, { geracao: "desc" }, { id: "desc" }],
           select: { id: true, status: true, motor: true, fluxo: true },
         });
+        // Uma ocorrência encerrada mais recente não pode ressuscitar falhas antigas.
+        const existente = ultima && !["CONCLUIDA", "SUBSTITUIDA", "CANCELADA"].includes(ultima.status) ? ultima : null;
         if (existente && (existente.motor !== rotina.motor || existente.fluxo !== rotina.fluxo)) {
           throw new ErroHttp(409, `Existe uma execução ${existente.motor} de outro fluxo nesta rotina. Ela foi preservada. Confira a configuração e o resultado anterior; para usar a configuração atual, inicie uma nova execução pela ação abaixo.`,
             conflitoTesteRotinaSchema.parse({ execucaoAnterior: existente, revisaoRotina: revisaoRotina(rotina),
