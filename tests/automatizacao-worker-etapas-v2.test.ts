@@ -106,6 +106,18 @@ test("rejeição da resposta registra campo permitido sem persistir valores priv
   assert.doesNotMatch(JSON.stringify(f.chamadas), /SECRET_TOKEN/);
 });
 
+test("rejeição do checkpoint informa propriedade interna sem salvar evidência inválida", async () => {
+  const f = fila(), cp = confirmar(checkpoint());
+  await consumirFaseEtapasV2({ trabalho: trabalho(), api: f.api, signal: signal(), agora: () => agora,
+    executar: async ({ onEvento }) => {
+      conferir(onEvento); onEvento({ tipo: "turno_concluido" });
+      return { ...resposta(cp), checkpoint: { ...cp, plano: cp.plano.map(p => ({ ...p, evidencia: "SECRET".repeat(200) })) } };
+    } });
+  assert.match(fim(f.chamadas).resultado, /checkpoint\.plano\.\[0\]\.evidencia: too_big/);
+  assert.doesNotMatch(JSON.stringify(f.chamadas), /SECRET/);
+  assert.equal(fim(f.chamadas).checkpoint, null);
+});
+
 test("timeout do executor tem diagnóstico específico e mantém quarentena", async () => {
   const f = fila();
   await consumirFaseEtapasV2({ trabalho: trabalho(), api: f.api, signal: signal(), agora: () => agora,
@@ -158,6 +170,9 @@ test("desconto/estoque de oferta não são impostos pelo prompt de impulsionamen
   assert.match(prompt, /não some variantes/); assert.match(prompt, /não de candidatos examinados/);
   assert.match(prompt, /America\/Sao_Paulo/); assert.match(prompt, /mesmo se a aba já estiver aberta/);
   assert.match(prompt, /Use Atualizar/); assert.match(prompt, /Não use dashboard/);
+  assert.match(prompt, /não é obrigatório clicar em Atualizar/);
+  assert.match(prompt, /Se o clique retornar timeout, não o repita/);
+  assert.match(prompt, /Estoque e ordem consultados em/);
   assert.match(prompt, /Se o mês mudou durante a retomada/);
   assert.match(prompt, /preserve confirmações, intenções e o limite/);
   assert.match(prompt, /NUNCA use Anunciar/); assert.match(prompt, /cronômetro/);

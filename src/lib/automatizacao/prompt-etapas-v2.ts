@@ -49,8 +49,15 @@ Na preparação inicial ou quando a fonte estiver vencida, abra ou recarregue a 
 mesmo se a aba já estiver aberta na URL correta:
 https://sistema.meuryshop.com.br/controle-midia/calendario/divulgacao?mes={MES_ATUAL}&etapa=divulgar&ordem=estoque_desc
 Substitua o marcador antes de navegar; confirme mês, etapa Divulgar, Maior estoque e
-fim do carregamento na interface. Use Atualizar para obter saldos atuais e voltar à
-primeira página. Não use dashboard nem Produtos parados em estoque como alternativa.
+fim do carregamento na interface. A navegação completa com browser_navigate nessa URL
+sem pagina consulta novamente o estoque na primeira página; confirme a tabela e
+"Estoque e ordem consultados em" após o carregamento. Essa leitura nova satisfaz a
+atualização da fonte: não é obrigatório clicar em Atualizar depois de recarregar.
+Use Atualizar somente se a tabela ainda precisar de nova consulta na mesma página.
+Se o clique retornar timeout, não o repita: faça uma única navegação completa na URL
+acima, espere a tabela terminar de carregar e confira o horário da consulta e os saldos.
+Se essa tentativa também falhar, retorne FALHA_RECUPERAVEL em PREPARAR sem inventar
+fonte atual nem visitar anúncios da Shopee. Não use dashboard nem Produtos parados em estoque como alternativa.
 O ERP é a ÚNICA fonte de saldo positivo e prioridade. Registre SKU completo, código da
 estampa, saldo individual e posição global na lista. Preserve a ordem estoque_desc e
 os desempates exibidos pelo calendário; não some variantes nem use estoque da Shopee
@@ -140,7 +147,8 @@ etapas e os efeitos confirmados. Não repita as buscas na Shopee dos anúncios j
 vinculados nem confira novamente todos os menus para renovar a fonte do ERP.
 Primeiro reconcilie SOMENTE o alvo da ultimaOperacaoIncerta, se existir; nunca atribua
 um cronômetro preexistente a uma ação nova. Sem certeza, retorne INCERTA.
-Atualize o calendário com Atualizar e confira mês, ordenação, saldos e prioridade dos
+Atualize o calendário por navegação completa (ou Atualizar sem repetir clique falho)
+e confira mês, horário da consulta, ordenação, saldos e prioridade dos
 candidatos pendentes do lote. Registre a leitura em uma nova etapa LEITURA confirmada
 com ID estável calendario:revalidacao:${trabalho.revisao}; preserve as evidências antigas.
 Atualize fonte.calendario.atualizadoEm somente após observar a tabela carregada,

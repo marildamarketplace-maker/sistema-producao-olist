@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ZodError } from "zod";
+import { diagnosticarCheckpoint } from "./diagnostico-checkpoint";
 import { ImageAnalysisProviderError } from "@/services/image-analysis/ImageAnalysisProviderError";
 import type { EventoSeguroCodex } from "@/services/image-analysis/executarCodexCli";
 import {
@@ -142,7 +143,8 @@ export async function consumirFaseEtapasV2(opcoes: {
       ? camposPermitidos.filter(c => erro.issues.some(i => (i.path[0] ?? "resposta") === c)) : [];
     diagnostico = diagnosticoFaseV2Schema.parse({ tipo: "diagnostico_fase", etapa: etapaDiagnostico,
       motivo: signal.aborted ? "INTERROMPIDA" : erro instanceof ImageAnalysisProviderError && erro.code === "TIMEOUT" ? "TIMEOUT"
-        : erro instanceof ZodError ? "CONTRATO_INVALIDO" : etapaDiagnostico === "EXECUTOR" ? "FALHA_EXECUTOR" : "REGRA_INVALIDA", campos });
+        : erro instanceof ZodError ? "CONTRATO_INVALIDO" : etapaDiagnostico === "EXECUTOR" ? "FALHA_EXECUTOR" : "REGRA_INVALIDA", campos,
+      ...(erro instanceof ZodError ? { validacoes: diagnosticarCheckpoint(erro) } : {}) });
     if ((erro instanceof PrazoDespachoEtapasEsgotado || erro instanceof EstadoDesatualizadoAntesDespacho) && quantidadeEventos === 0) {
       falhaAntesDespacho = "FALHA_RECUPERAVEL";
       provaNaoIniciado = { tipo: "processo_nao_iniciado", processoIniciado: false,
@@ -182,7 +184,7 @@ export async function consumirFaseEtapasV2(opcoes: {
     const incerta = mutante || emVoo.size > 0 || fluxoInvalido || erroPersistencia || !turnoConcluido;
     return finalizar({ desfecho: incerta ? "INCERTA" : "FALHA_RECUPERAVEL", checkpoint: null,
       resultado: (incerta ? "Fase interrompida ou sem prova de encerramento das ferramentas. Não repita ações; preserve o alvo e reconcilie o estado remoto." : "A resposta da fase não passou no contrato; reconcilie o estado remoto antes de retomar.") +
-        (diagnostico ? ` Diagnóstico: ${diagnostico.motivo}; etapa ${diagnostico.etapa}${diagnostico.campos.length ? `; campos ${diagnostico.campos.join(", ")}` : ""}.` : ""),
+        (diagnostico ? ` Diagnóstico: ${diagnostico.motivo}; etapa ${diagnostico.etapa}${diagnostico.campos.length ? `; campos ${diagnostico.campos.join(", ")}` : ""}${diagnostico.validacoes?.length ? `; validações ${diagnostico.validacoes.slice(0, 3).map(v => `${v.caminho}: ${v.codigo}`).join(", ")}` : ""}.` : ""),
       resumoWhatsapp: incerta ? `⚠️ ${canal}: resultado incerto; escritas suspensas para reconciliação.` : `⚠️ ${canal}: falha de contrato; reconciliação pendente.`,
       evidencia: null, formularioSalvo: false }, encerramentoComprovado);
   }

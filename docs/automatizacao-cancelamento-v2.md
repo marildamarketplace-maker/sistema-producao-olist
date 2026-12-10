@@ -73,6 +73,17 @@ conteúdo da página, valores inválidos e credenciais não entram no histórico
 Esses diagnósticos exigem o consumidor atualizado; não afrouxam a quarentena nem
 comprovam que uma ação remota terminou.
 
+Erros de contrato incluem até dez caminhos internos (por exemplo,
+`checkpoint.plano.[2].evidencia`) e códigos Zod como `too_big`. Nomes de propriedades
+vêm do schema do servidor; chaves externas desconhecidas viram `*`. Valores e
+mensagens de erro continuam excluídos.
+
+A navegação completa para o calendário sem parâmetro de página executa uma nova
+consulta de estoque ao carregar a tabela. A rotina verifica o horário exibido em
+"Estoque e ordem consultados em", filtros e saldos; não exige um segundo clique em
+Atualizar após essa leitura. Se o clique falhar, tenta uma navegação completa apenas
+uma vez. Sem tabela nova confirmada, retorna falha recuperável sem visitar anúncios.
+
 Preparar até cinco candidatos por chamada e resolver os vínculos antes de outra
 página. Manter posição/cursor e não declarar cobertura integral de uma página
 parcialmente lida. O checkpoint tem teto de 100 candidatos; chegar ao teto sem

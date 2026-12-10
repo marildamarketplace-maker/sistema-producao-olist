@@ -182,6 +182,9 @@ export const diagnosticoFaseV2Schema = z.object({ tipo: z.literal("diagnostico_f
   etapa: z.enum(["EXECUTOR", "RESPOSTA", "TRANSICAO", "CONCLUSAO"]),
   motivo: z.enum(["TIMEOUT", "INTERROMPIDA", "CONTRATO_INVALIDO", "REGRA_INVALIDA", "FALHA_EXECUTOR"]),
   campos: z.array(z.enum(["checkpoint", "desfecho", "resultado", "resumoWhatsapp", "formularioSalvo", "evidencia", "resposta"])).max(7),
+  validacoes: z.array(z.object({ caminho: z.string().max(240).regex(/^[a-zA-Z0-9_.*\[\]]+$/),
+    codigo: z.enum(["invalid_type", "too_big", "too_small", "invalid_format", "invalid_value", "unrecognized_keys", "invalid_union", "custom", "outro"]),
+  }).strict()).max(10).optional(),
 }).strict();
 export const eventoV2Schema = z.union([eventoFerramentaV2Schema, diagnosticoFaseV2Schema, z.object({ tipo: z.literal("fase_preparada"), fase: faseV2Schema, hashPromptFase: z.string().regex(/^[a-f0-9]{64}$/) }).strict(), processoNaoIniciadoV2Schema]);
 export const operacaoWorkerV2Schema = z.discriminatedUnion("acao", [
