@@ -1,5 +1,5 @@
 import { registrarIntervaloImpulsionamento } from "./intervalo-impulsionamento";
-import { checkpointEtapasV2Schema } from "./etapas-v2";
+import { checkpointEtapasV2Schema, impulsionamentoConcluido } from "./etapas-v2";
 import { resolveuCandidato, restantePreparacao, MOTIVO_LIMITE_PREPARACAO } from "./preparacao-impulsionamento";
 import { Prisma, type ExecucaoAutomatizacao, type TentativaAutomatizacao } from "@prisma/client";
 import { LIMITES_V2 } from "./protocolo-v2";
@@ -57,7 +57,7 @@ export async function encerrarFaseV2<C extends { fase: string }>(o: {
   }
   const cpAntes = ex.fluxo === "SHOPEE_IMPULSIONAMENTO" ? checkpointEtapasV2Schema.parse(anterior) : null;
   const cpDepois = cpAntes ? checkpointEtapasV2Schema.parse(proximo) : null;
-  const emPreparacao = !!cpAntes && (o.preparacaoShopee ?? faseExecutada === "PREPARAR");
+  const emPreparacao = !!cpAntes && !impulsionamentoConcluido(cpAntes) && (o.preparacaoShopee ?? faseExecutada === "PREPARAR");
   const resolucaoPersistida = emPreparacao ? await tx.eventoAutomatizacaoV2.findFirst({ where: {
     execucaoId: ex.id, reserva: op.reserva, tipo: "CHECKPOINT", dados: { path: ["resolucao"], equals: true },
   }, select: { id: true } }) : null;

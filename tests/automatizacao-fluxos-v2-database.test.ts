@@ -112,6 +112,28 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
   }
 
   const { cancelarExecucao } = await import("../src/lib/automatizacao/cancelamento");
+  await t.test("lote confirmado reconcilia e verifica mesmo após esgotar orçamento de seleção", async () => {
+    const c = await cenario(), data = new Date().toISOString();
+    const cp = checkpointEtapasV2Schema.parse({ ...checkpointInicialEtapasV2("SHOPEE_IMPULSIONAMENTO", new Date()),
+      objetivo: "Conferir lote já impulsionado", criteriosConclusao: ["Cronômetro final"], ultimaVerificacaoEm: data,
+      plano: [{ ...etapa("MUTACAO"), estado: "CONFIRMADA", confirmadoEm: data, evidencia: "Impulsionamento observado" }],
+      impulsionamento: { limite: 1, fonte: { pagina: 1, paginasLidas: [], coberturaCompleta: false, esgotada: false }, vagasEsgotadas: false, vagasVerificadasEm: null,
+        candidatos: [{ sku: "sku", estampa: "123", saldoERP: 5, ordemERP: 1, anuncioId: "12345", estado: "CONFIRMADO", motivo: null, cronometroSegundos: 14_000, verificadoEm: data }] } });
+    const ex = await c.criar("SHOPEE_IMPULSIONAMENTO", { cp });
+    await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { preparacaoInicioEm: new Date(Date.now()-600_000), preparacaoFases: 3 } });
+    const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+    assert.equal(w.timeoutMs, 300_000);
+    await c.observar(w);
+    const reconciliado = checkpointEtapasV2Schema.parse({ ...w.checkpoint, fase: "VERIFICAR", reconciliacaoObrigatoria: false, ultimaVerificacaoEm: new Date().toISOString() });
+    assert.equal((await c.finalizar(w, reconciliado, "CONTINUAR")).status, "AGUARDANDO_RETRY");
+    const salva = await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } });
+    assert.equal(salva.preparacaoFases, 3);
+    await db.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: new Date(0) } });
+    const final = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+    assert.equal(final.checkpoint.fase, "VERIFICAR");
+    assert.deepEqual(final.checkpoint.impulsionamento?.candidatos, cp.impulsionamento?.candidatos);
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: "INTENCAO" } }), 0);
+  });
   await t.test("verificação final persiste leitura entre reservas e conclui sem novas intenções", async () => {
     const c = await cenario(), now = new Date().toISOString();
     const cp = checkpointEtapasV2Schema.parse({ ...checkpointInicialEtapasV2("SHOPEE_IMPULSIONAMENTO", new Date()), fase: "VERIFICAR",

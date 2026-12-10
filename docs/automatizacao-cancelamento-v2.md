@@ -94,6 +94,12 @@ timeout conserva o progresso aceito; a retomada de um lote completo não volta a
 ERP nem impulsiona de novo, apenas reconcilia por leitura e continua VERIFICAR.
 Enquanto houver chamada incerta, a quarentena continua exigindo prova de término.
 
+O orçamento de seleção (cinco minutos/três fases) não se aplica à reconciliação de
+um lote cuja seleção já terminou: meta confirmada, vagas esgotadas ou fonte esgotada
+com todos os candidatos resolvidos. Isso vale tanto na reserva como na finalização,
+mesmo se o checkpoint voltou para PREPARAR após uma falha de conferência. Permanecem
+os limites de falhas técnicas, ausência de progresso, fases e duração global.
+
 O consumidor precisa anunciar `impulsionamento-shopee.etapas.v3` antes de receber
 o novo checkpoint; consumidores antigos falham na negociação antes de reservar.
 

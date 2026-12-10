@@ -1,4 +1,5 @@
 import { restantePreparacao, MOTIVO_LIMITE_PREPARACAO } from "./preparacao-impulsionamento";
+import { impulsionamentoConcluido } from "./etapas-v2";
 import { SOLICITACAO_MANUAL_IMEDIATA } from "./solicitacao-manual";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -125,8 +126,8 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
         await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { status: "QUARENTENA" } });
         return vazia;
       }
-      const preparandoShopee = cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && (cp.fase === "PREPARAR" || cp.fase === "EXECUTAR" && !faseMutanteEtapasV2(cp));
-      const legadoSemFonte = cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && cp.fase === "PREPARAR" && cp.objetivo !== null && !cp.impulsionamento.fonte.calendario;
+      const preparandoShopee = cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && !impulsionamentoConcluido(cp) && (cp.fase === "PREPARAR" || cp.fase === "EXECUTAR" && !faseMutanteEtapasV2(cp));
+      const legadoSemFonte = preparandoShopee && cp.versao === 2 && cp.fluxo === "SHOPEE_IMPULSIONAMENTO" && cp.fase === "PREPARAR" && cp.objetivo !== null && !cp.impulsionamento.fonte.calendario;
       const restante = preparandoShopee ? restantePreparacao(ex, agora) : LIMITES_V2.timeoutFaseMs;
       const rotina = ex.fluxo === "SHOPEE_IMPULSIONAMENTO" ? await tx.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: ex.rotinaId }, select: { impulsionamentoLiberadoEm: true } }) : null;
       const semConfirmacoes = cp.versao === 2 && cp.impulsionamento && !cp.impulsionamento.candidatos.some(c => c.estado === "CONFIRMADO");

@@ -122,7 +122,8 @@ export function faseMutanteEtapasV2(cp: CheckpointEtapasV2) { return faseAtualEt
 
 const recente = (data: string | null, agora: Date) => data !== null && new Date(data) <= agora && agora.getTime() - new Date(data).getTime() <= LIMITES_V2.validadeVerificacaoMs;
 const pendentesObrigatorias = (cp: CheckpointEtapasV2) => cp.plano.filter(e => e.obrigatoria && e.estado !== "CONFIRMADA");
-function impulsionamentoConcluido(cp: Extract<CheckpointEtapasV2, { fluxo: "SHOPEE_IMPULSIONAMENTO" }>) {
+export function impulsionamentoConcluido(cp: CheckpointEtapasV2) {
+  if (cp.fluxo !== "SHOPEE_IMPULSIONAMENTO") return false;
   const b = cp.impulsionamento;
   return b.vagasEsgotadas || b.candidatos.filter(c => c.estado === "CONFIRMADO").length >= b.limite ||
     b.fonte.esgotada && b.fonte.coberturaCompleta && b.candidatos.every(c => c.estado !== "PENDENTE");
