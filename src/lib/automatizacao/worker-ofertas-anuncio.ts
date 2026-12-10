@@ -32,7 +32,9 @@ ${alvo.tipo === "PREENCHER" ? `A intenção de alterar SOMENTE este anúncio foi
 ${alvo.tipo === "RECONCILIAR" ? `SOMENTE LEITURA. Reconcilie a intenção exata ${JSON.stringify(cp.incerta)}. Não submeta nada. Se criação comprovadamente salvou, CAMPANHA com ID/horários/status. Se preenchimento comprovadamente salvou, CONFIRMADO com anúncio e variantes completas. Se a ação comprovadamente NÃO foi submetida, AUSENTE com listaReconsultada=true. Sem prova conclusiva, INCERTO. Não use AUSENTE só porque não localizou um elemento.` : ""}
 O servidor controla o checkpoint, a próxima etapa e a conclusão. Não retorne checkpoint nem escolha outro alvo. Gravação válida exige snapshot nesta fase e, após salvar, snapshot posterior à interação. submetido=true somente se esta chamada enviou a submissão comercial; reconhecimento por leitura e preparação parcial usam false. Não retorne sucesso integral.
 Depois da observação chame progresso.registrar_resultado IMEDIATAMENTE com o objeto compacto do schema. Campos sem uso ficam null; flags sem comprovação ficam false. observadoEm é o instante ISO da observação; motivo NENHUM em resultados positivos, categoria específica nas falhas. Em FALHA_LEITURA/BLOQUEADO/INCERTO não copie mensagens brutas ou dados pessoais.
-ACK ok=true significa persistência. Após ACK não faça mais interações: devolva exatamente o mesmo objeto final. Reserve30 segundos do limite de ${w.timeoutMs}ms para salvar e encerrar. Não altere período iniciado, não amplie janela nem crie um novo período nesta fase.`;
+ACK ok=true significa persistência. Após ACK não faça mais interações: devolva exatamente o mesmo objeto final. Reserve30 segundos do limite de ${w.timeoutMs}ms para salvar e encerrar. Não altere período iniciado, não amplie janela nem crie um novo período nesta fase.
+Habilidade versionada da ocorrência (regras comerciais complementares; não amplia o alvo, canais, janela nem contrato desta fase):
+${w.markdown}`;
 }
 export async function consumirOfertaAnuncio(o: {
     trabalho: TrabalhoOfertaAnuncio;
