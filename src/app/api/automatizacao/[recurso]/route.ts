@@ -1,4 +1,5 @@
 import { cancelarExecucao } from "@/lib/automatizacao/cancelamento";
+import { registrarSolicitacaoManual } from "@/lib/automatizacao/solicitacao-manual";
 import { conflitoHorarios } from "@/lib/automatizacao/conflito-horarios";
 import { horariosSchema } from "@/lib/automatizacao/contrato";
 import { revisaoRotina } from "@/lib/automatizacao/revisao-rotina";
@@ -265,6 +266,7 @@ async function alterar(request: Request, contexto: Contexto) {
         if (existente?.status === "EM_EXECUCAO") return { id: existente.id, situacao: "EM_EXECUCAO", motor: existente.motor, fluxo: existente.fluxo };
         if (existente?.status === "QUARENTENA") throw new ErroHttp(409, "Confirme o encerramento das chamadas no recurso do navegador antes de retomar pelo histórico.");
         if (existente) {
+          await registrarSolicitacaoManual(tx, aplicativoId, existente);
           await tx.execucaoAutomatizacao.updateMany({
             where: { id: existente.id, aplicativoId, status: { in: ["PENDENTE", "AGUARDANDO_RETRY"] } },
             data: { disponivelEm: new Date() },
@@ -277,7 +279,7 @@ async function alterar(request: Request, contexto: Contexto) {
         });
         if (!versao) throw new ErroHttp(409, "A habilidade da rotina está indisponível.");
         const agora = Date.now();
-        return tx.execucaoAutomatizacao.create({
+        const criada = await tx.execucaoAutomatizacao.create({
           data: {
             aplicativoId, rotinaId, tipo: "EXECUTAR_PROMPT", versaoId: versao.id,
             previstoEm: new Date(agora % 60_000 === 0 ? agora + 1 : agora),
@@ -285,6 +287,8 @@ async function alterar(request: Request, contexto: Contexto) {
           },
           select: { id: true, motor: true, fluxo: true },
         });
+        await registrarSolicitacaoManual(tx, aplicativoId, criada);
+        return criada;
       });
       return Response.json({ situacao: "CRIADA", ...execucao });
     } else if (recurso === "rotinas") {

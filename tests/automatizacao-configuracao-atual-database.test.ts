@@ -120,7 +120,8 @@ test("substituição explícita usa configuração atual sem converter o progres
     const r = await Promise.all([f.iniciar(), f.iniciar()]);
     assert.equal(r[0].id, r[1].id); assert.deepEqual(r.map(i => i.situacao).sort(), ["CRIADA", "EXISTENTE"]);
     assert.equal(await db.execucaoAutomatizacao.count({ where: { aplicativoId: f.aplicativoId } }), 2);
-    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { aplicativoId: f.aplicativoId } }), 1);
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { aplicativoId: f.aplicativoId, tipo: "CONFIGURACAO_ATUAL_AGENDADA" } }), 1);
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { aplicativoId: f.aplicativoId, tipo: "SOLICITACAO_MANUAL_IMEDIATA" } }), 1);
   });
   await t.test("revisão obsoleta ou alvo de outro aplicativo não alteram a execução", async () => {
     const f = await fixture(), outro = await fixture();

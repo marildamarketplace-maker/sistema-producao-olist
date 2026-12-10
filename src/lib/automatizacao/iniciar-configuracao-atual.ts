@@ -1,4 +1,5 @@
 import { type Prisma, type PrismaClient } from "@prisma/client";
+import { registrarSolicitacaoManual } from "./solicitacao-manual";
 import { prisma } from "@/lib/prisma";
 import { fluxoRotinaV2Schema } from "./contrato";
 import { ConflitoAutomatizacao, travarAplicativoBrowser } from "./recurso-browser";
@@ -90,6 +91,7 @@ export async function iniciarConfiguracaoAtual(
       geracao: origem.geracao + 1, origemId: origem.id,
     }, select: { id: true, motor: true, fluxo: true } });
     await tx.execucaoAutomatizacao.update({ where: { id: origem.id }, data: { substituidaPorId: nova.id } });
+    await registrarSolicitacaoManual(tx, aplicativoId, nova);
     if (nova.motor === "V2") await tx.eventoAutomatizacaoV2.create({ data: {
       aplicativoId, execucaoId: nova.id, tipo: "CONFIGURACAO_ATUAL_AGENDADA",
       dados: { execucaoAnteriorId: origem.id, motorAnterior: origem.motor, fluxoAnterior: origem.fluxo,

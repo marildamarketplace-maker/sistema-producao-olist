@@ -11,7 +11,9 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
   let motorRotina: "V1" | "V2" = "V1", fluxoRotina: string | null = null;
   let existente: { id: string; status: string; motor: string; fluxo: string | null } | null = null;
   const atualizacoes: Record<string, unknown>[] = [];
+  const marcadores: unknown[] = [];
   const tx = {
+    eventoAutomatizacaoV2: { upsert: async (entrada: unknown) => { marcadores.push(entrada); return {}; } },
     rotinaAutomatizacao: { findUniqueOrThrow: async () => ({ motor: "V1", fluxo: null }) },
     $queryRaw: async (_sql: TemplateStringsArray, ...values: string[]) => {
       locks++;
@@ -114,6 +116,7 @@ test("disparo manual executa habilidade real com bloqueio e autorização", asyn
   const criadaV2 = await (await executar()).json();
   assert.equal(criadaV2.motor, "V2"); assert.equal(criadaV2.fluxo, "SHOPEE_IMPULSIONAMENTO");
   assert.deepEqual(await (await executar()).json(), { id: criadaV2.id, situacao: "NA_FILA", motor: "V2", fluxo: fluxoRotina });
+  assert.equal(marcadores.length, 2, "criação e novo clique registram a solicitação manual no servidor");
   for (const status of ["BLOQUEADA", "FALHA_FINAL"]) {
     existente = { id: criadaV2.id, status, motor: "V2", fluxo: fluxoRotina };
     assert.equal((await executar()).status, 409);

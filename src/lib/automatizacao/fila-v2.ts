@@ -1,4 +1,5 @@
 import { restantePreparacao, MOTIVO_LIMITE_PREPARACAO } from "./preparacao-impulsionamento";
+import { SOLICITACAO_MANUAL_IMEDIATA } from "./solicitacao-manual";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -125,7 +126,10 @@ async function operarMutacaoFilaV2(escopo: Escopo, op: MutacaoV2, db: PrismaClie
       const restante = preparandoShopee ? restantePreparacao(ex, agora) : LIMITES_V2.timeoutFaseMs;
       const rotina = ex.fluxo === "SHOPEE_IMPULSIONAMENTO" ? await tx.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: ex.rotinaId }, select: { impulsionamentoLiberadoEm: true } }) : null;
       const semConfirmacoes = cp.versao === 2 && cp.impulsionamento && !cp.impulsionamento.candidatos.some(c => c.estado === "CONFIRMADO");
-      if (semConfirmacoes && rotina?.impulsionamentoLiberadoEm && rotina.impulsionamentoLiberadoEm > agora && !ex.intencaoV2) {
+      const manual = semConfirmacoes && rotina?.impulsionamentoLiberadoEm && rotina.impulsionamentoLiberadoEm > agora
+        ? await tx.eventoAutomatizacaoV2.findFirst({ where: { aplicativoId: escopo.aplicativoId, execucaoId: ex.id,
+          tipo: SOLICITACAO_MANUAL_IMEDIATA, idOperacao: SOLICITACAO_MANUAL_IMEDIATA }, select: { id: true } }) : null;
+      if (semConfirmacoes && rotina?.impulsionamentoLiberadoEm && rotina.impulsionamentoLiberadoEm > agora && !ex.intencaoV2 && !manual) {
         await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: rotina.impulsionamentoLiberadoEm } });
         return vazia;
       }

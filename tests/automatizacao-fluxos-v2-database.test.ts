@@ -112,6 +112,26 @@ test("novos fluxos V2 preservam contratos, claims negociados e recuperação no 
   }
 
   const { cancelarExecucao } = await import("../src/lib/automatizacao/cancelamento");
+  await t.test("teste manual dispensa intervalo apenas na execução autorizada e mantém evento idempotente", async () => {
+    const { registrarSolicitacaoManual, SOLICITACAO_MANUAL_IMEDIATA } = await import("../src/lib/automatizacao/solicitacao-manual");
+    const c = await cenario(), ex = await c.criar("SHOPEE_IMPULSIONAMENTO");
+    const liberadoEm = new Date(Date.now() + 14_400_000);
+    await db.rotinaAutomatizacao.update({ where: { id: ex.rotinaId }, data: { impulsionamentoLiberadoEm: liberadoEm } });
+    assert.equal((await c.reservar()).trabalho, null, "agendamento preserva intervalo");
+    assert.equal((await db.execucaoAutomatizacao.findUniqueOrThrow({ where: { id: ex.id } })).disponivelEm.getTime(), liberadoEm.getTime());
+    await db.$transaction(async tx => {
+      await registrarSolicitacaoManual(tx, c.aplicativoId, ex);
+      await registrarSolicitacaoManual(tx, c.aplicativoId, ex);
+      await tx.execucaoAutomatizacao.update({ where: { id: ex.id }, data: { disponivelEm: new Date(0) } });
+    });
+    assert.equal(await db.eventoAutomatizacaoV2.count({ where: { execucaoId: ex.id, tipo: SOLICITACAO_MANUAL_IMEDIATA } }), 1);
+    const w = trabalhoEtapasV2Schema.parse((await c.reservar()).trabalho);
+    assert.equal(w.execucaoId, ex.id);
+    assert.equal((await db.rotinaAutomatizacao.findUniqueOrThrow({ where: { id: ex.rotinaId } })).impulsionamentoLiberadoEm?.getTime(), liberadoEm.getTime());
+    const outro = await cenario(), agendada = await outro.criar("SHOPEE_IMPULSIONAMENTO");
+    await db.rotinaAutomatizacao.update({ where: { id: agendada.rotinaId }, data: { impulsionamentoLiberadoEm: liberadoEm } });
+    assert.equal((await outro.reservar()).trabalho, null, "marcador não libera outro aplicativo ou execução");
+  });
   await t.test("cancelar pendente é idempotente, isolado por aplicativo e libera a unicidade da rotina", async () => {
     const c = await cenario(), ex = await c.criar("HABILIDADE_ETAPAS");
     await assert.rejects(cancelarExecucao(randomUUID(), ex.id, db), /indisponível/);

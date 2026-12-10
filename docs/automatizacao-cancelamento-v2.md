@@ -27,6 +27,13 @@ esta API. Publicar aplicação e worker compatíveis com as rotinas pausadas.
 
 ## Preparação Shopee
 
+O botão Testar rotina registra SOLICITACAO_MANUAL_IMEDIATA na execução e a torna
+disponível imediatamente. Esse registro é criado pelo servidor após a autorização
+de intervenção e dispensa apenas o intervalo entre lotes daquela execução. Não muda
+o cooldown da rotina nem libera outras ocorrências. Quarentena, exclusividade do
+navegador, fonte atual, prioridade e confirmação dos cronômetros continuam exigidas.
+O evento também permite identificar o pedido manual antes da primeira fase.
+
 Usar somente o calendário de divulgação do mês atual em America/Sao_Paulo,
 `etapa=divulgar&ordem=estoque_desc`, recarregando a fonte em cada execução.
 `fonte.calendario` registra origem, mês, ano e instante da leitura. Uma intenção de
